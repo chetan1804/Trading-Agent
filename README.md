@@ -174,3 +174,13 @@ Set `API_AUTH_ENABLED=true` and provide an `API_KEY` of at least 32 characters t
 All `/api` requests use Redis-backed fixed-window rate limits configured by `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` (120 requests per 60 seconds by default), counted by client address and, when sent, API key. Responses include rate-limit headers. Exceeding the limit returns HTTP 429 with `Retry-After`; if Redis is unavailable, API requests return HTTP 503. `/health` endpoints and test mode bypass rate limiting.
 
 API write requests under `/api` create audit records with a generated request ID, actor category, route, method, response status, and UTC time. Request bodies, API keys, and other credentials are excluded. Browse recent records with `GET /api/audit-logs` (API key required when auth is enabled); records are stored in PostgreSQL by the `audit_logs` migration.
+
+## Limitations
+
+- The project has no live broker adapter. Paper trading, backtests, and model outputs are for engineering and research only.
+- Market and news examples are synthetic or caller-supplied; the application does not include a production exchange/feed or news provider.
+- RAG uses lexical inverse-document-frequency retrieval, not embeddings or an external vector database.
+- AI research and agent endpoints use deterministic local analysis and do not call an LLM or place orders.
+- Single-symbol, long-only backtests do not model multi-asset portfolios or guaranteed future performance.
+- Transaction-cost values are configurable assumptions; users must provide costs appropriate to their market and broker.
+- Runtime market-data, paper-account, model, and news caches are process-local and require PostgreSQL/Redis for durable or shared operation.
