@@ -141,7 +141,7 @@ type BackgroundJob = {
 };
 
 const API_ORIGIN = (import.meta.env.VITE_API_URL as string | undefined)?.trim() || "";
-const API_URL = `${API_ORIGIN}/api/dashboard/overview`;
+const API_URL = API_ORIGIN ? `${API_ORIGIN}/api/dashboard/overview` : "http://localhost:8001";
 const money = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",

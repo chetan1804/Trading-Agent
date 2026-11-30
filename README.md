@@ -25,7 +25,7 @@ npm install
 npm run dev
 ```
 
-It opens at <http://localhost:5173> and reads dashboard and monitoring snapshots from `http://localhost:8001` by default. Set `VITE_API_URL` to the API origin when the backend is hosted elsewhere. The dashboard displays currency in INR and times in IST, refreshes every 30 seconds, and shows portfolio, individual recent paper executions with fill quantity, price, fees, execution time and fill-level slippage, pre-trade risk limits, model monitoring, alert snapshots, and current paper-account return and P&amp;L. It does not submit or fill orders.
+It opens at <http://localhost:5173> and proxies `/api` requests to `http://localhost:8001` by default. Set `VITE_API_URL` to a different API origin when the backend is hosted elsewhere. The dashboard displays currency in INR and times in IST, refreshes every 30 seconds, and shows portfolio, individual recent paper executions with fill quantity, price, fees, execution time and fill-level slippage, pre-trade risk limits, model monitoring, alert snapshots, and current paper-account return and P&amp;L. It does not submit or fill orders.
 
 The [`notebooks/`](notebooks/README.md) directory contains seven reproducible research notebooks for data exploration, feature engineering, backtesting, ML evaluation, walk-forward validation, and portfolio accounting. They use synthetic data and the project’s production modules.
 
