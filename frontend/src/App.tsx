@@ -153,6 +153,7 @@ function formatMoney(value?: number) {
 }
 
 function App() {
+  const [activeSection, setActiveSection] = useState("overview");
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -414,6 +415,39 @@ function App() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  useEffect(() => {
+    const sectionIds = ["overview", "portfolio", "execution", "backtesting", "research"];
+    const updateActiveSection = () => {
+      const marker = window.innerHeight * 0.3;
+      const visibleSections = sectionIds.filter((sectionId) => {
+        const section = document.getElementById(sectionId);
+        return section && section.getBoundingClientRect().top <= marker;
+      });
+      let currentSection = visibleSections[visibleSections.length - 1] ?? "overview";
+      const hashSection = window.location.hash.slice(1);
+      if (hashSection === "portfolio" || hashSection === "execution") {
+        const hashTarget = document.getElementById(hashSection);
+        const currentTarget = document.getElementById(currentSection);
+        if (
+          hashTarget &&
+          currentTarget &&
+          Math.abs(hashTarget.getBoundingClientRect().top - currentTarget.getBoundingClientRect().top) < 1
+        ) {
+          currentSection = hashSection;
+        }
+      }
+      setActiveSection(currentSection);
+    };
+
+    updateActiveSection();
+    window.addEventListener("scroll", updateActiveSection, { passive: true });
+    window.addEventListener("hashchange", updateActiveSection);
+    return () => {
+      window.removeEventListener("scroll", updateActiveSection);
+      window.removeEventListener("hashchange", updateActiveSection);
+    };
+  }, []);
+
   const portfolio = data?.portfolio;
   const performance = data?.performance ?? {};
   const execution = data?.execution ?? {};
@@ -429,11 +463,11 @@ function App() {
           <span>Northstar<span className="brand-subtitle">Trading systems</span></span>
         </a>
         <nav aria-label="Main navigation">
-          <a className="nav-link active" href="#overview"><span>◫</span> Overview</a>
-          <a className="nav-link" href="#portfolio"><span>▤</span> Portfolio</a>
-          <a className="nav-link" href="#execution"><span>⇄</span> Execution</a>
-          <a className="nav-link" href="#backtesting"><span>⌁</span> Backtesting</a>
-          <a className="nav-link" href="#research"><span>⌕</span> AI Research</a>
+          <a className={`nav-link${activeSection === "overview" ? " active" : ""}`} href="#overview" aria-current={activeSection === "overview" ? "location" : undefined}><span>◫</span> Overview</a>
+          <a className={`nav-link${activeSection === "portfolio" ? " active" : ""}`} href="#portfolio" aria-current={activeSection === "portfolio" ? "location" : undefined}><span>▤</span> Portfolio</a>
+          <a className={`nav-link${activeSection === "execution" ? " active" : ""}`} href="#execution" aria-current={activeSection === "execution" ? "location" : undefined}><span>⇄</span> Execution</a>
+          <a className={`nav-link${activeSection === "backtesting" ? " active" : ""}`} href="#backtesting" aria-current={activeSection === "backtesting" ? "location" : undefined}><span>⌁</span> Backtesting</a>
+          <a className={`nav-link${activeSection === "research" ? " active" : ""}`} href="#research" aria-current={activeSection === "research" ? "location" : undefined}><span>⌕</span> AI Research</a>
         </nav>
         <div className="sidebar-note">
           <span className="status-dot" /> Paper environment
