@@ -548,6 +548,41 @@ tbody tr:hover {
   background: #07875b;
 }
 
+.backtest-form-heading {
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e7ecf0;
+}
+
+.backtest-form-heading h3 {
+  margin: 0;
+  color: #1c2b3b;
+  font: 700 15px Manrope, sans-serif;
+}
+
+.backtest-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid #edf1f4;
+}
+
+.backtest-fieldset legend {
+  padding: 0 8px 0 0;
+  color: #718094;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.backtest-core-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
 .risk-reasons,
 .research-error {
   color: #b83240;
@@ -674,6 +709,10 @@ footer {
 
   .risk-summary-line span:last-child {
     text-align: left;
+  }
+
+  .backtest-core-fields {
+    grid-template-columns: 1fr;
   }
 }
 
