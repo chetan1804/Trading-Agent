@@ -469,6 +469,85 @@ tbody tr:hover {
   color: #718094;
 }
 
+.risk-summary-line strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.risk-state-dot {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+  background: #8b99a8;
+  box-shadow: 0 0 0 4px #edf1f4;
+}
+
+.risk-state-dot.enabled {
+  background: #07875b;
+  box-shadow: 0 0 0 4px #e1f3eb;
+}
+
+.risk-state-dot.blocked {
+  background: #c43e49;
+  box-shadow: 0 0 0 4px #f7e7e9;
+}
+
+.risk-utilization {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.risk-utilization-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+  color: #718094;
+  font-size: 10px;
+}
+
+.risk-utilization-label strong {
+  color: #435367;
+  font-size: 10px;
+}
+
+.risk-meter {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf1f4;
+}
+
+.risk-meter span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: inherit;
+  background: #07875b;
+  transition: width .25s ease;
+}
+
+.risk-meter span.warning {
+  background: #b67b12;
+}
+
+.risk-meter span.blocked {
+  background: #c43e49;
+}
+
+.metric-card--negative::before {
+  background: #c43e49;
+}
+
+.metric-card--positive::before {
+  background: #07875b;
+}
+
 .risk-reasons,
 .research-error {
   color: #b83240;
@@ -582,6 +661,19 @@ footer {
 
   .section-heading {
     margin-top: 30px;
+  }
+
+  .risk-utilization {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .risk-summary-line {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .risk-summary-line span:last-child {
+    text-align: left;
   }
 }
 

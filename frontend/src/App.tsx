@@ -152,6 +152,23 @@ function formatMoney(value?: number) {
   return money.format(value ?? 0);
 }
 
+function amountTone(value?: number): "positive" | "negative" | "neutral" {
+  if (value == null || value === 0) return "neutral";
+  return value > 0 ? "positive" : "negative";
+}
+
+function clampedPercent(value: number, maximum: number) {
+  if (!Number.isFinite(value) || !Number.isFinite(maximum) || maximum <= 0) return 0;
+  return Math.max(0, Math.min(100, (value / maximum) * 100));
+}
+
+function riskMeterTone(value: number, maximum: number) {
+  const utilization = clampedPercent(value, maximum);
+  if (utilization >= 100) return "blocked";
+  if (utilization >= 80) return "warning";
+  return "clear";
+}
+
 function App() {
   const [activeSection, setActiveSection] = useState("overview");
   const [data, setData] = useState<DashboardPayload | null>(null);
@@ -538,9 +555,9 @@ function App() {
         </article>
 
         <section className="performance-strip">
-          <div><span className="eyebrow">Paper account performance</span><strong>{performance.total_return == null ? "—" : `${(performance.total_return * 100).toFixed(2)}%`}</strong><small>Total return</small></div>
-          <div><strong>{formatMoney(performance.realized_pnl)}</strong><small>Realized P&amp;L</small></div>
-          <div><strong>{formatMoney(performance.unrealized_pnl)}</strong><small>Unrealized P&amp;L</small></div>
+          <div><span className="eyebrow">Paper account performance</span><strong className={performance.total_return == null ? "" : amountTone(performance.total_return) === "positive" ? "positive-text" : amountTone(performance.total_return) === "negative" ? "negative-text" : ""}>{performance.total_return == null ? "—" : `${(performance.total_return * 100).toFixed(2)}%`}</strong><small>Total return</small></div>
+          <div><strong className={amountTone(performance.realized_pnl) === "positive" ? "positive-text" : amountTone(performance.realized_pnl) === "negative" ? "negative-text" : ""}>{formatMoney(performance.realized_pnl)}</strong><small>Realized P&amp;L</small></div>
+          <div><strong className={amountTone(performance.unrealized_pnl) === "positive" ? "positive-text" : amountTone(performance.unrealized_pnl) === "negative" ? "negative-text" : ""}>{formatMoney(performance.unrealized_pnl)}</strong><small>Unrealized P&amp;L</small></div>
           <div><strong>{formatMoney(performance.final_equity)}</strong><small>Current equity</small></div>
           <div><strong>{performance.win_rate == null ? "—" : `${(performance.win_rate * 100).toFixed(1)}%`}</strong><small>Exit fill win rate · PF {performance.profit_factor == null ? "—" : performance.profit_factor.toFixed(2)}</small></div>
           <p>Returns use current account marks. Exit win rate uses recorded sell-fill P&amp;L; historical risk metrics require daily equity history.</p>
@@ -548,13 +565,31 @@ function App() {
         <section className="risk-panel panel" aria-live="polite">
           <div className="panel-heading"><div><p className="eyebrow">Exposure controls</p><h3>Risk status</h3></div><span className={`monitoring-status ${risk?.status ?? "unavailable"}`}>{risk?.status ?? "unavailable"}</span></div>
           {risk ? <>
-            <div className="risk-summary-line"><strong>{risk.new_exposure_allowed ? "New exposure is enabled" : "New exposure is blocked"}</strong><span>{risk.new_exposure_allowed ? "All reported checks are within limits" : risk.status === "disabled" ? "Trading kill switch is off" : "One or more risk limits are reached"}</span></div>
+            <div className="risk-summary-line"><strong><span className={`risk-state-dot ${risk.new_exposure_allowed ? "enabled" : "blocked"}`} />{risk.new_exposure_allowed ? "New exposure is enabled" : "New exposure is blocked"}</strong><span>{risk.new_exposure_allowed ? "All reported checks are within limits" : risk.status === "disabled" ? "Trading kill switch is off" : "One or more risk limits are reached"}</span></div>
             <div className="monitoring-metrics">
               <div><span>Daily realized P&amp;L</span><strong className={risk.daily_pnl >= 0 ? "positive-text" : "negative-text"}>{formatMoney(risk.daily_pnl)}</strong></div>
               <div><span>Daily loss limit used</span><strong>{(risk.daily_loss_fraction * 100).toFixed(1)}% / {(risk.max_daily_loss_fraction * 100).toFixed(1)}%</strong></div>
               <div><span>Drawdown</span><strong>{(risk.drawdown_fraction * 100).toFixed(1)}% / {(risk.max_drawdown_fraction * 100).toFixed(1)}%</strong></div>
               <div><span>Exposure</span><strong>{formatMoney(risk.exposure)} · {(risk.exposure_fraction * 100).toFixed(1)}% / {(risk.max_portfolio_exposure_fraction * 100).toFixed(1)}%</strong></div>
               <div><span>Open positions</span><strong>{risk.open_positions} / {risk.max_open_positions}</strong></div>
+            </div>
+            <div className="risk-utilization" aria-label="Risk limit utilization">
+              <div>
+                <div className="risk-utilization-label"><span>Daily loss</span><strong>{(risk.daily_loss_fraction * 100).toFixed(1)}%</strong></div>
+                <div className="risk-meter"><span className={riskMeterTone(risk.daily_loss_fraction, risk.max_daily_loss_fraction)} style={{ width: `${clampedPercent(risk.daily_loss_fraction, risk.max_daily_loss_fraction)}%` }} /></div>
+              </div>
+              <div>
+                <div className="risk-utilization-label"><span>Drawdown</span><strong>{(risk.drawdown_fraction * 100).toFixed(1)}%</strong></div>
+                <div className="risk-meter"><span className={riskMeterTone(risk.drawdown_fraction, risk.max_drawdown_fraction)} style={{ width: `${clampedPercent(risk.drawdown_fraction, risk.max_drawdown_fraction)}%` }} /></div>
+              </div>
+              <div>
+                <div className="risk-utilization-label"><span>Portfolio exposure</span><strong>{(risk.exposure_fraction * 100).toFixed(1)}%</strong></div>
+                <div className="risk-meter"><span className={riskMeterTone(risk.exposure_fraction, risk.max_portfolio_exposure_fraction)} style={{ width: `${clampedPercent(risk.exposure_fraction, risk.max_portfolio_exposure_fraction)}%` }} /></div>
+              </div>
+              <div>
+                <div className="risk-utilization-label"><span>Open positions</span><strong>{risk.open_positions} / {risk.max_open_positions}</strong></div>
+                <div className="risk-meter"><span className={riskMeterTone(risk.open_positions, risk.max_open_positions)} style={{ width: `${clampedPercent(risk.open_positions, risk.max_open_positions)}%` }} /></div>
+              </div>
             </div>
             {risk.reasons.length > 0 && <ul className="risk-reasons">{risk.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
             <p className="research-muted">Daily loss uses realized P&amp;L recorded by the paper broker. This panel reports configured pre-trade limits; it does not predict portfolio losses.</p>
@@ -696,7 +731,7 @@ function App() {
 }
 
 function Metric({ label, value, note, tone }: { label: string; value: string; note: string; tone?: "positive" | "negative" }) {
-  return <article className="metric-card"><span>{label}</span><strong className={tone ? `${tone}-text` : ""}>{value}</strong><small>{note}</small></article>;
+  return <article className={`metric-card${tone ? ` metric-card--${tone}` : ""}`}><span>{label}</span><strong className={tone ? `${tone}-text` : ""}>{value}</strong><small>{note}</small></article>;
 }
 
 function EmptyState({ children }: { children: ReactNode }) {
