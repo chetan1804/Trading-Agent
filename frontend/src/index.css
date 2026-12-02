@@ -414,6 +414,22 @@ tbody tr:hover {
   color: #08734f;
 }
 
+.agent-result-column {
+  min-width: 0;
+  border: 1px solid #e3e9ee;
+  border-radius: 8px;
+  background: #fafbfd;
+  padding: 14px;
+}
+
+.agent-result-column h4 {
+  margin-top: 0;
+}
+
+.agent-result-column h4:not(:first-child) {
+  margin-top: 16px;
+}
+
 .monitoring-metrics div,
 .backtest-metrics div {
   border-color: #e3e9ee;
@@ -659,6 +675,37 @@ tbody tr:hover {
   color: #35475b;
 }
 
+.job-status {
+  grid-template-columns: 60px minmax(0, 1fr) 60px minmax(70px, auto);
+  gap: 10px;
+}
+
+.job-state-text {
+  justify-self: start;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #edf1f4;
+  text-transform: uppercase;
+  font-size: 9px !important;
+  letter-spacing: .06em;
+}
+
+.job-state-text.running,
+.job-state-text.queued {
+  color: #936309;
+  background: #fff4d8;
+}
+
+.job-state-text.succeeded {
+  color: #08734f;
+  background: #e8f6ef;
+}
+
+.job-state-text.failed {
+  color: #b83240;
+  background: #fdebed;
+}
+
 .job-result {
   border-color: #e1e7ed;
   background: #f7f9fb;
@@ -762,6 +809,10 @@ footer {
 
   .research-actions {
     display: grid;
+  }
+
+  .job-status {
+    grid-template-columns: 60px minmax(0, 1fr);
   }
 }
 

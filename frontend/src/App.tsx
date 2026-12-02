@@ -725,8 +725,8 @@ function App() {
           <article className="panel agent-result" aria-live="polite">
             <div className="panel-heading"><div><h3>{agentReport ? `${agentReport.symbol} research workflow` : "Research agent"}</h3><p>Deterministic workflow using only the inputs above</p></div>{agentReport && <span className="count-badge">{agentReport.sentiment.sentiment} sentiment</span>}</div>
             {agentReport ? <div className="agent-result-grid">
-              <section><h4>Review plan</h4><ul>{agentReport.plan.map((item) => <li key={item}>{item}</li>)}</ul><h4>Checks</h4><ul>{agentReport.actions.map((item) => <li key={item}>{item}</li>)}</ul></section>
-              <section><h4>Retrieved research</h4>{agentReport.research_context.sources.length ? <ul>{agentReport.research_context.sources.map((source) => <li key={source.source_id}><strong>[{source.source_id}]</strong> {source.excerpt}</li>)}</ul> : <p className="research-muted">{agentReport.research_context.answer}</p>}<h4>Risks and data gaps</h4><ul>{agentReport.risks_and_uncertainties.map((item) => <li key={item}>{item}</li>)}</ul></section>
+              <section className="agent-result-column"><h4>Review plan</h4><ul>{agentReport.plan.map((item) => <li key={item}>{item}</li>)}</ul><h4>Checks</h4><ul>{agentReport.actions.map((item) => <li key={item}>{item}</li>)}</ul></section>
+              <section className="agent-result-column"><h4>Retrieved research</h4>{agentReport.research_context.sources.length ? <ul>{agentReport.research_context.sources.map((source) => <li key={source.source_id}><strong>[{source.source_id}]</strong> {source.excerpt}</li>)}</ul> : <p className="research-muted">{agentReport.research_context.answer}</p>}<h4>Risks and data gaps</h4><ul>{agentReport.risks_and_uncertainties.map((item) => <li key={item}>{item}</li>)}</ul></section>
             </div> : <EmptyState>Ask a question above to run the research workflow.</EmptyState>}
             <p className="research-footnote">This workflow does not fetch or verify data, call an LLM, or approve or submit an order.</p>
           </article>
@@ -738,7 +738,7 @@ function App() {
             </form>
             {jobError && <p className="research-error" role="alert">{jobError}</p>}
             {job ? <>
-              <div className="job-status"><span>Job ID</span><strong>{job.id}</strong></div>
+              <div className="job-status"><span>Job ID</span><strong>{job.id}</strong><span>State</span><strong className={`job-state-text ${job.status}`}>{job.status}</strong></div>
               {job.error && <p className="research-error">{job.error}</p>}
               {job.result && <pre className="job-result">{JSON.stringify(job.result, null, 2)}</pre>}
             </> : <p className="research-muted">Queue a bounded research or historical simulation job.</p>}
