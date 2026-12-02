@@ -685,20 +685,32 @@ function App() {
           <div className="section-heading"><div><p className="eyebrow">Structured inputs only</p><h2>Market research</h2></div><span className="readonly-tag">NON-TRADING</span></div>
           <div className="research-grid">
             <form className="panel research-form" onSubmit={runResearch}>
-              <p className="research-disclaimer">Provide the market snapshot and source text to summarize. This local assistant does not fetch market data or place trades.</p>
-              <label>Symbol<input required value={researchSymbol} onChange={(event) => setResearchSymbol(event.target.value)} /></label>
-              <div className="research-numbers">
-                <label>Price (INR)<input type="number" min="0" step="any" value={researchPrice} onChange={(event) => setResearchPrice(event.target.value)} /></label>
-                <label>Change (%)<input type="number" step="any" value={researchChange} onChange={(event) => setResearchChange(event.target.value)} /></label>
-                <label>Volume<input type="number" min="0" step="any" value={researchVolume} onChange={(event) => setResearchVolume(event.target.value)} /></label>
-              </div>
-              <label>Headlines<textarea rows={3} value={researchNews} onChange={(event) => setResearchNews(event.target.value)} placeholder="One headline per line" /></label>
-              <label>Research documents<textarea rows={3} value={researchDocuments} onChange={(event) => setResearchDocuments(event.target.value)} placeholder="One source excerpt per line" /></label>
-              <label>Research question<textarea rows={2} value={agentObjective} onChange={(event) => setAgentObjective(event.target.value)} /></label>
+              <div className="research-form-heading"><p className="eyebrow">Analysis inputs</p><h3>Market context</h3></div>
+              <p className="research-disclaimer">Provide a snapshot and source text for a local summary. This assistant does not fetch market data or place trades.</p>
+              <fieldset className="research-fieldset">
+                <legend>Instrument</legend>
+                <label>Symbol<input required value={researchSymbol} onChange={(event) => setResearchSymbol(event.target.value)} /></label>
+                <div className="research-numbers">
+                  <label>Price (INR)<input type="number" min="0" step="any" value={researchPrice} onChange={(event) => setResearchPrice(event.target.value)} /></label>
+                  <label>Change (%)<input type="number" step="any" value={researchChange} onChange={(event) => setResearchChange(event.target.value)} /></label>
+                  <label>Volume<input type="number" min="0" step="any" value={researchVolume} onChange={(event) => setResearchVolume(event.target.value)} /></label>
+                </div>
+              </fieldset>
+              <fieldset className="research-fieldset">
+                <legend>Research sources</legend>
+                <label>Headlines<textarea rows={3} value={researchNews} onChange={(event) => setResearchNews(event.target.value)} placeholder="One headline per line" /></label>
+                <label>Research documents<textarea rows={3} value={researchDocuments} onChange={(event) => setResearchDocuments(event.target.value)} placeholder="One source excerpt per line" /></label>
+              </fieldset>
+              <fieldset className="research-fieldset">
+                <legend>Objective</legend>
+                <label>Research question<textarea rows={2} value={agentObjective} onChange={(event) => setAgentObjective(event.target.value)} /></label>
+              </fieldset>
               {researchError && <p className="research-error" role="alert">Research unavailable: {researchError}</p>}
-              <button className="refresh-button research-submit" type="submit" disabled={researchLoading}>{researchLoading ? "Preparing summary…" : "Generate summary"}</button>
               {agentError && <p className="research-error" role="alert">Agent unavailable: {agentError}</p>}
-              <button className="refresh-button research-submit" type="button" onClick={() => void runAgent()} disabled={agentLoading || !researchSymbol.trim() || !agentObjective.trim()}>{agentLoading ? "Reviewing inputs…" : "Run research agent"}</button>
+              <div className="research-actions">
+                <button className="refresh-button research-submit" type="submit" disabled={researchLoading}>{researchLoading ? "Preparing summary…" : "Generate summary"}</button>
+                <button className="refresh-button research-submit" type="button" onClick={() => void runAgent()} disabled={agentLoading || !researchSymbol.trim() || !agentObjective.trim()}>{agentLoading ? "Reviewing inputs…" : "Run research agent"}</button>
+              </div>
             </form>
             <article className="panel research-result" aria-live="polite">
               <div className="panel-heading"><div><h3>{research ? `${research.symbol} research brief` : "Research brief"}</h3><p>Generated from the inputs supplied</p></div>{research && <span className="count-badge">{research.provider}</span>}</div>

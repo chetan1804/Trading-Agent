@@ -583,6 +583,47 @@ tbody tr:hover {
   margin-bottom: 2px;
 }
 
+.research-form-heading {
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e7ecf0;
+}
+
+.research-form-heading h3 {
+  margin: 0;
+  color: #1c2b3b;
+  font: 700 15px Manrope, sans-serif;
+}
+
+.research-fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 0 0;
+  border: 0;
+  border-top: 1px solid #edf1f4;
+}
+
+.research-fieldset legend {
+  padding: 0 8px 0 0;
+  color: #718094;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.research-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.research-actions .research-submit {
+  justify-self: auto;
+}
+
 .risk-reasons,
 .research-error {
   color: #b83240;
@@ -713,6 +754,14 @@ footer {
 
   .backtest-core-fields {
     grid-template-columns: 1fr;
+  }
+
+  .research-numbers {
+    grid-template-columns: 1fr;
+  }
+
+  .research-actions {
+    display: grid;
   }
 }
 
