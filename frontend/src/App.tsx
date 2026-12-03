@@ -218,9 +218,19 @@ function App() {
   const [backtest, setBacktest] = useState<BacktestPayload | null>(null);
   const [backtestError, setBacktestError] = useState<string | null>(null);
   const [backtestLoading, setBacktestLoading] = useState(false);
+  const backtestUsesProbabilityThreshold =
+    (backtestMode === "single" && backtestStrategy === "registered_model") ||
+    (backtestMode === "walk_forward" && backtestStrategy === "ml_probability");
+  const backtestThresholdInvalid =
+    backtestUsesProbabilityThreshold &&
+    Number(backtestSellThreshold) >= Number(backtestBuyThreshold);
 
   const runBacktest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (backtestThresholdInvalid) {
+      setBacktestError("Sell probability must be lower than buy probability.");
+      return;
+    }
     setBacktestLoading(true);
     setBacktestError(null);
     const params = new URLSearchParams({
@@ -625,11 +635,13 @@ function App() {
                 {backtestMode === "single" && backtestStrategy === "registered_model" && <>
                   <label>Model version (optional)<input value={backtestModelVersion} onChange={(event) => setBacktestModelVersion(event.target.value)} placeholder="Leave blank for active model" /></label>
                   <div className="backtest-dates"><label>Buy probability<input type="number" min="0.01" max="1" step="0.01" required value={backtestBuyThreshold} onChange={(event) => setBacktestBuyThreshold(event.target.value)} /></label><label>Sell probability<input type="number" min="0" max="0.99" step="0.01" required value={backtestSellThreshold} onChange={(event) => setBacktestSellThreshold(event.target.value)} /></label></div>
+                  {backtestThresholdInvalid && <p className="research-error" role="alert">Sell probability must be lower than buy probability.</p>}
                 </>}
                 {backtestMode === "single" ? <div className="backtest-dates"><label>Start date<input type="date" value={backtestStart} onChange={(event) => setBacktestStart(event.target.value)} /></label><label>End date<input type="date" value={backtestEnd} onChange={(event) => setBacktestEnd(event.target.value)} /></label></div> : <div className="walk-forward-windows"><label>Training bars<input type="number" min="2" required value={backtestTrainingWindow} onChange={(event) => setBacktestTrainingWindow(event.target.value)} /></label><label>Validation bars<input type="number" min="1" required value={backtestValidationWindow} onChange={(event) => setBacktestValidationWindow(event.target.value)} /></label><label>Test bars<input type="number" min="1" required value={backtestTestWindow} onChange={(event) => setBacktestTestWindow(event.target.value)} /></label><label>Step bars<input type="number" min="1" required value={backtestStepSize} onChange={(event) => setBacktestStepSize(event.target.value)} /></label></div>}
                 {backtestMode === "walk_forward" && backtestStrategy === "ml_probability" && <>
                   <label>Classifier<select value={backtestModelType} onChange={(event) => setBacktestModelType(event.target.value)}><option value="logistic_regression">Logistic Regression</option><option value="random_forest">Random Forest</option></select></label>
                   <div className="backtest-dates"><label>Buy probability<input type="number" min="0.01" max="1" step="0.01" required value={backtestBuyThreshold} onChange={(event) => setBacktestBuyThreshold(event.target.value)} /></label><label>Sell probability<input type="number" min="0" max="0.99" step="0.01" required value={backtestSellThreshold} onChange={(event) => setBacktestSellThreshold(event.target.value)} /></label></div>
+                  {backtestThresholdInvalid && <p className="research-error" role="alert">Sell probability must be lower than buy probability.</p>}
                   <p className="research-muted">The model is refit on each training window and scored only on its later test window.</p>
                 </>}
               </fieldset>
@@ -640,7 +652,7 @@ function App() {
                 {backtestMode === "single" && <div className="backtest-costs"><label>Commission rate<input type="number" min="0" max="0.999999" step="any" value={backtestCommission} onChange={(event) => setBacktestCommission(event.target.value)} /></label><label>Slippage (bps)<input type="number" min="0" step="any" value={backtestSlippage} onChange={(event) => setBacktestSlippage(event.target.value)} /></label><label>Spread (bps)<input type="number" min="0" step="any" value={backtestSpread} onChange={(event) => setBacktestSpread(event.target.value)} /></label></div>}
               </fieldset>
               {backtestError && <p className="research-error" role="alert">Backtest unavailable: {backtestError}</p>}
-              <button className="refresh-button research-submit" type="submit" disabled={backtestLoading}>{backtestLoading ? "Running backtest…" : backtestMode === "walk_forward" ? "Run walk-forward evaluation" : "Run backtest"}</button>
+              <button className="refresh-button research-submit" type="submit" disabled={backtestLoading || backtestThresholdInvalid}>{backtestLoading ? "Running backtest…" : backtestMode === "walk_forward" ? "Run walk-forward evaluation" : "Run backtest"}</button>
             </form>
             <article className="panel backtest-output" aria-live="polite">
               <div className="panel-heading"><div><h3>{backtest ? `${backtest.symbol} results` : "Backtest results"}</h3><p>{backtest ? `${backtest.strategy_id.replace(/_/g, " ")} · ${backtest.data_source} data` : "Configure a run to see performance"}</p></div>{backtest && <span className="count-badge">{"folds" in backtest ? `${backtest.fold_count} folds` : `${backtest.trade_count} trades`}</span>}</div>
