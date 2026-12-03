@@ -680,6 +680,38 @@ tbody tr:hover {
   gap: 10px;
 }
 
+.job-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.job-polling {
+  color: #718094;
+  font-size: 10px;
+}
+
+.job-polling.active {
+  color: #936309;
+}
+
+.job-refresh-button {
+  border: 1px solid #dfe6ec;
+  border-radius: 6px;
+  background: #f7f9fb;
+  color: #3f5266;
+  cursor: pointer;
+  padding: 7px 9px;
+  font: 700 10px Manrope, sans-serif;
+}
+
+.job-refresh-button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
 .job-state-text {
   justify-self: start;
   padding: 4px 8px;

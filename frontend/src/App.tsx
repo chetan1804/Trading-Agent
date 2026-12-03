@@ -193,6 +193,7 @@ function App() {
   const [job, setJob] = useState<BackgroundJob | null>(null);
   const [jobError, setJobError] = useState<string | null>(null);
   const [jobLoading, setJobLoading] = useState(false);
+  const [jobPolling, setJobPolling] = useState(false);
   const [monitoring, setMonitoring] = useState<MonitoringPayload | null>(null);
   const [monitoringError, setMonitoringError] = useState<string | null>(null);
   const [backtestMode, setBacktestMode] = useState("single");
@@ -388,9 +389,10 @@ function App() {
     }
   };
 
-  const refreshJob = async () => {
+  const refreshJob = async (showLoading = true) => {
     if (!jobId.trim()) return;
-    setJobLoading(true);
+    if (showLoading) setJobLoading(true);
+    else setJobPolling(true);
     setJobError(null);
     try {
       const response = await fetch(`${API_ORIGIN}/api/jobs/${encodeURIComponent(jobId.trim())}`);
@@ -402,14 +404,15 @@ function App() {
     } catch (fetchError) {
       setJobError(fetchError instanceof Error ? fetchError.message : "Job status request failed");
     } finally {
-      setJobLoading(false);
+      if (showLoading) setJobLoading(false);
+      else setJobPolling(false);
     }
   };
 
   useEffect(() => {
     if (!jobId || job?.status === "succeeded" || job?.status === "failed") return;
-    const timer = window.setInterval(() => void refreshJob(), 2000);
-    void refreshJob();
+    const timer = window.setInterval(() => void refreshJob(false), 2000);
+    void refreshJob(false);
     return () => window.clearInterval(timer);
   }, [jobId, job?.status]);
 
@@ -750,7 +753,18 @@ function App() {
             </form>
             {jobError && <p className="research-error" role="alert">{jobError}</p>}
             {job ? <>
-              <div className="job-status"><span>Job ID</span><strong>{job.id}</strong><span>State</span><strong className={`job-state-text ${job.status}`}>{job.status}</strong></div>
+              <div className="job-status">
+                <span>Job ID</span><strong>{job.id}</strong>
+                <span>State</span><strong className={`job-state-text ${job.status}`}>{job.status}</strong>
+              </div>
+              <div className="job-controls">
+                <span className={jobPolling ? "job-polling active" : "job-polling"}>
+                  {jobPolling ? "Checking status…" : job.status === "queued" || job.status === "running" ? "Auto-refresh every 2 seconds" : "Polling stopped"}
+                </span>
+                <button className="job-refresh-button" type="button" onClick={() => void refreshJob(true)} disabled={jobLoading || job.status === "succeeded" || job.status === "failed"}>
+                  {jobLoading ? "Refreshing…" : "Refresh status"}
+                </button>
+              </div>
               {job.error && <p className="research-error">{job.error}</p>}
               {job.result && <pre className="job-result">{JSON.stringify(job.result, null, 2)}</pre>}
             </> : <p className="research-muted">Queue a bounded research or historical simulation job.</p>}
