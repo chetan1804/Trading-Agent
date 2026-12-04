@@ -148,8 +148,8 @@ const money = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 2,
 });
 
-function formatMoney(value?: number) {
-  return money.format(value ?? 0);
+function formatMoney(value?: number | null) {
+  return value == null ? "—" : money.format(value);
 }
 
 function amountTone(value?: number): "positive" | "negative" | "neutral" {
