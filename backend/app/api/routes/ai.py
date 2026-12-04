@@ -8,10 +8,10 @@ router = APIRouter(prefix="/api", tags=["ai"])
 
 
 class AIResearchRequest(BaseModel):
-    symbol: str = Field(..., min_length=1)
+    symbol: str = Field(..., min_length=1, max_length=32)
     market_snapshot: dict[str, object] = Field(default_factory=dict)
-    news: list[str] = Field(default_factory=list)
-    documents: list[str] = Field(default_factory=list)
+    news: list[str] = Field(default_factory=list, max_length=100)
+    documents: list[str] = Field(default_factory=list, max_length=100)
 
 
 class RAGSource(BaseModel):

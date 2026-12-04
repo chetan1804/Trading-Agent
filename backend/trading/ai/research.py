@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 
@@ -20,17 +21,18 @@ class MarketResearchAssistant:
         documents: list[str] | None = None,
     ) -> dict[str, Any]:
         snapshot = market_snapshot or {}
-        price = float(snapshot.get("price", 0.0) or 0.0)
-        change_pct = float(snapshot.get("change_pct", 0.0) or 0.0)
-        volume = float(snapshot.get("volume", 0.0) or 0.0)
+        price = self._finite_float(snapshot.get("price"))
+        change_pct = self._finite_float(snapshot.get("change_pct"))
+        volume = self._finite_float(snapshot.get("volume"))
 
-        news_items = [item for item in (news or []) if item]
-        doc_items = [item for item in (documents or []) if item]
+        news_items = [item.strip() for item in (news or []) if item and item.strip()]
+        doc_items = [item.strip() for item in (documents or []) if item and item.strip()]
+        normalized_symbol = symbol.strip().upper()
 
-        if change_pct > 0:
+        if change_pct is not None and change_pct > 0:
             momentum = "bullish"
             direction = "uptrend"
-        elif change_pct < 0:
+        elif change_pct is not None and change_pct < 0:
             momentum = "bearish"
             direction = "downtrend"
         else:
@@ -38,9 +40,19 @@ class MarketResearchAssistant:
             direction = "sideways"
 
         summary_parts = [
-            f"{symbol.upper()} is showing {momentum} momentum with a {direction} bias.",
-            f"The latest price is INR {price:,.2f} on volume of {volume:,.0f}.",
+            f"{normalized_symbol or 'The symbol'} is showing {momentum} momentum with a {direction} bias.",
         ]
+        if price is not None:
+            if volume is not None:
+                summary_parts.append(
+                    f"The latest price is INR {price:,.2f} on volume of {volume:,.0f}."
+                )
+            else:
+                summary_parts.append(f"The latest price is INR {price:,.2f}.")
+        elif volume is not None:
+            summary_parts.append(f"The supplied volume is {volume:,.0f}.")
+        if change_pct is not None:
+            summary_parts.append(f"Recent change is {change_pct:+.2f}%.")
         if news_items:
             summary_parts.append(f"News flow supports: {news_items[0]}")
         if doc_items:
@@ -49,10 +61,12 @@ class MarketResearchAssistant:
         summary = " ".join(summary_parts)
 
         risks = []
-        if change_pct > 3.0:
+        if change_pct is not None and change_pct > 3.0:
             risks.append("Extended momentum can reverse quickly if volume fades.")
-        elif change_pct < -3.0:
+        elif change_pct is not None and change_pct < -3.0:
             risks.append("Downside pressure may accelerate without support from volume.")
+        elif change_pct is None:
+            risks.append("Recent change is unavailable; momentum cannot be confirmed.")
         else:
             risks.append("Price action remains mixed; watch confirmation before adding exposure.")
 
@@ -61,18 +75,20 @@ class MarketResearchAssistant:
                 "No fresh headline catalysts are available, so sentiment remains less certain."
             )
 
-        highlights = [
-            f"Price: INR {price:,.2f}",
-            f"Change: {change_pct:+.2f}%",
-            f"Volume: {volume:,.0f}",
-        ]
+        highlights = []
+        if price is not None:
+            highlights.append(f"Price: INR {price:,.2f}")
+        if change_pct is not None:
+            highlights.append(f"Change: {change_pct:+.2f}%")
+        if volume is not None:
+            highlights.append(f"Volume: {volume:,.0f}")
         if news_items:
             highlights.append(f"Headline: {news_items[0]}")
         if doc_items:
             highlights.append(f"Context: {doc_items[0]}")
 
         return {
-            "symbol": symbol.upper(),
+            "symbol": normalized_symbol,
             "provider": self.provider,
             "summary": summary,
             "risks": risks,
@@ -80,3 +96,13 @@ class MarketResearchAssistant:
             "confidence": "medium" if summary else "low",
             "market_snapshot": snapshot,
         }
+
+    @staticmethod
+    def _finite_float(value: Any) -> float | None:
+        if value is None:
+            return None
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return parsed if math.isfinite(parsed) else None
