@@ -148,6 +148,7 @@ def _serialize_order(order: Order) -> dict[str, object]:
         "limit_price": order.limit_price,
         "stop_price": order.stop_price,
         "oco_group": order.oco_group,
+        "reduce_only": order.reduce_only,
         "rejection_reason": order.rejection_reason,
         "idempotency_key": order.idempotency_key,
         "created_at": order.created_at.isoformat(),

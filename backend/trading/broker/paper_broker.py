@@ -76,7 +76,6 @@ class PaperBroker:
         idempotency_key: str | None = None,
         oco_group: str | None = None,
     ) -> Order:
-        _ = reduce_only
         if oco_group is not None:
             oco_group = oco_group.strip()
         if idempotency_key is not None:
@@ -91,6 +90,7 @@ class PaperBroker:
                     and existing.limit_price == limit_price
                     and existing.stop_price == stop_price
                     and existing.oco_group == oco_group
+                    and existing.reduce_only == reduce_only
                 )
                 if not same_request:
                     raise ValueError("idempotency key was already used for a different order")
@@ -104,6 +104,7 @@ class PaperBroker:
             stop_price=stop_price,
             idempotency_key=idempotency_key,
             oco_group=oco_group,
+            reduce_only=reduce_only,
         )
         self.orders[order.id] = order
         return order
@@ -197,6 +198,13 @@ class PaperBroker:
         }
         if order.status in blocked_states:
             raise ValueError(f"cannot submit an order in status {order.status}")
+
+        if order.reduce_only:
+            held_quantity = max(self.positions.get(order.symbol, 0.0), 0.0)
+            if held_quantity <= 0:
+                return order.reject("reduce_only sell has no position to reduce")
+            if order.quantity > held_quantity:
+                return order.reject("reduce_only sell exceeds the existing position")
 
         active_orders = [
             existing

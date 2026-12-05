@@ -54,6 +54,7 @@ class Order:
     id: str = field(default_factory=lambda: f"ord-{uuid.uuid4().hex[:12]}")
     idempotency_key: str | None = None
     oco_group: str | None = None
+    reduce_only: bool = False
 
     def __post_init__(self) -> None:
         if not self.symbol or not self.symbol.strip():

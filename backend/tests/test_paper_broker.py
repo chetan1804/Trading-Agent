@@ -61,6 +61,34 @@ def test_cancelled_order_cannot_be_filled() -> None:
         broker.fill_order(order.id, price=250.0, quantity=2)
 
 
+def test_reduce_only_sell_rejects_missing_or_excess_position() -> None:
+    broker = PaperBroker(initial_cash=10_000.0)
+    broker.positions["DEMO"] = 5.0
+
+    missing_position = broker.create_order(
+        symbol="OTHER",
+        side="SELL",
+        quantity=1,
+        limit_price=100,
+        reduce_only=True,
+    )
+    broker.submit_order(missing_position, market_price=100)
+
+    excess_position = broker.create_order(
+        symbol="DEMO",
+        side="SELL",
+        quantity=6,
+        limit_price=100,
+        reduce_only=True,
+    )
+    broker.submit_order(excess_position, market_price=100)
+
+    assert missing_position.status is OrderStatus.REJECTED
+    assert missing_position.rejection_reason == "reduce_only sell has no position to reduce"
+    assert excess_position.status is OrderStatus.REJECTED
+    assert excess_position.rejection_reason == "reduce_only sell exceeds the existing position"
+
+
 def test_market_bar_triggers_gap_through_stop_and_marks_close() -> None:
     broker = PaperBroker(initial_cash=10_000, fee_rate=0, slippage_bps=0)
     entry = broker.create_order(symbol="DEMO", side="BUY", quantity=10)
