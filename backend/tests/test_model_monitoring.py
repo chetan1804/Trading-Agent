@@ -44,3 +44,21 @@ def test_model_monitor_can_flag_feature_drift_before_outcomes_arrive() -> None:
 
     assert report["status"] == "warning"
     assert report["accuracy"] is None
+
+
+def test_model_monitor_ignores_malformed_observation_fields() -> None:
+    observations = [
+        {"features": {"feature_a": "not-a-number"}, "prediction": "bad", "actual_label": None},
+        {"features": None, "prediction": 1, "actual_label": "bad"},
+        {"features": {"feature_a": 2.2}, "prediction": 1, "actual_label": 1},
+    ]
+
+    report = ModelMonitor().evaluate_observations(
+        {"feature_a": 2.0, "invalid": "Infinity"},
+        observations,
+    )
+
+    assert report["observation_count"] == 3
+    assert report["labeled_count"] == 1
+    assert report["feature_drift"] == {"feature_a": 0.10000000000000009}
+    assert report["accuracy"] == 1.0
