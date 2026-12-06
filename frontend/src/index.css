@@ -52,6 +52,25 @@ textarea:focus-visible {
   outline-offset: 3px;
 }
 
+.skip-link {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 100;
+  transform: translateY(-160%);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #173a2d;
+  padding: 10px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px #0b1a1733;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
 .sidebar {
   width: 250px;
   padding: 30px 18px 22px;

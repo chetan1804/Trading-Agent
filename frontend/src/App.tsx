@@ -487,6 +487,7 @@ function App() {
 
   return (
     <main className="shell">
+      <a className="skip-link" href="#overview">Skip to main content</a>
       <aside className="sidebar">
         <a className="brand" href="#overview" aria-label="Trading platform home">
           <span className="brand-mark">T</span>
@@ -505,7 +506,7 @@ function App() {
         </div>
       </aside>
 
-      <section className="content" id="overview">
+      <section className="content" id="overview" tabIndex={-1}>
         <header className="topbar">
           <div>
             <p className="eyebrow">Indian markets / Overview</p>
