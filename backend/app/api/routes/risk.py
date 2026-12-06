@@ -1,31 +1,56 @@
 from datetime import UTC, datetime
+import math
+from typing import Literal
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from trading.risk.manager import AccountRiskState, RiskManager, TradeProposal
 
 router = APIRouter(prefix="/api", tags=["risk"])
 
 
 class AccountStateRequest(BaseModel):
-    equity: float
-    available_cash: float
-    current_exposure: float = 0.0
+    equity: float = Field(..., gt=0, allow_inf_nan=False)
+    available_cash: float = Field(..., ge=0, allow_inf_nan=False)
+    current_exposure: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     positions: dict[str, float] = Field(default_factory=dict)
-    daily_pnl: float = 0.0
-    peak_equity: float | None = None
+    daily_pnl: float = Field(default=0.0, allow_inf_nan=False)
+    peak_equity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     last_trade_at_by_symbol: dict[str, datetime] = Field(default_factory=dict)
+
+    @field_validator("positions")
+    @classmethod
+    def validate_positions(cls, positions: dict[str, float]) -> dict[str, float]:
+        if any(not math.isfinite(quantity) or quantity < 0 for quantity in positions.values()):
+            raise ValueError("position quantities must be finite and non-negative")
+        return positions
 
 
 class RiskEvaluationRequest(BaseModel):
     enabled: bool = False
-    symbol: str
-    side: str
-    entry_price: float
+    symbol: str = Field(..., min_length=1, max_length=32)
+    side: Literal["BUY", "SELL"]
+    entry_price: float = Field(..., gt=0, allow_inf_nan=False)
     timestamp: datetime | None = None
-    stop_loss_price: float | None = None
-    reduce_quantity: float | None = None
+    stop_loss_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    reduce_quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     account: AccountStateRequest
+
+    @field_validator("symbol", mode="before")
+    @classmethod
+    def normalize_symbol(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("side", mode="before")
+    @classmethod
+    def normalize_side(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_timestamp(self) -> RiskEvaluationRequest:
+        if self.timestamp is not None and self.timestamp.tzinfo is None:
+            raise ValueError("timestamp must be timezone-aware")
+        return self
 
 
 @router.post("/risk/evaluate")

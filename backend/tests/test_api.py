@@ -283,7 +283,7 @@ def test_ml_walk_forward_backtest_fits_only_before_test_windows() -> None:
 
 
 def test_risk_api_evaluation_endpoints_work() -> None:
-    app = create_app(Settings(enable_trading=False))
+    app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
         response = client.post(
             "/api/risk/evaluate",
@@ -302,6 +302,32 @@ def test_risk_api_evaluation_endpoints_work() -> None:
         assert payload["approved"] is True
         assert payload["quantity"] > 0
         assert payload["capital_required"] > 0
+
+
+def test_risk_api_rejects_invalid_request_boundaries() -> None:
+    app = create_app(Settings(app_env="test", enable_trading=False))
+    with TestClient(app) as client:
+        side_response = client.post(
+            "/api/risk/evaluate",
+            json={
+                "symbol": "DEMO",
+                "side": "HOLD",
+                "entry_price": 100,
+                "account": {"equity": 100000, "available_cash": 100000},
+            },
+        )
+        price_response = client.post(
+            "/api/risk/evaluate",
+            json={
+                "symbol": "DEMO",
+                "side": "BUY",
+                "entry_price": -1,
+                "account": {"equity": 100000, "available_cash": 100000},
+            },
+        )
+
+    assert side_response.status_code == 422
+    assert price_response.status_code == 422
 
 
 def test_portfolio_api_snapshot_endpoint_works() -> None:
