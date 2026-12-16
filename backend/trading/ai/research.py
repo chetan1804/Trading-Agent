@@ -40,7 +40,8 @@ class MarketResearchAssistant:
             direction = "sideways"
 
         summary_parts = [
-            f"{normalized_symbol or 'The symbol'} is showing {momentum} momentum with a {direction} bias.",
+            f"{normalized_symbol or 'The symbol'} is showing {momentum} momentum "
+            f"with a {direction} bias.",
         ]
         if price is not None:
             if volume is not None:

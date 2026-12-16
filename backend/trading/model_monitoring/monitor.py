@@ -46,9 +46,7 @@ class ModelMonitor:
                     live_values.append(live_value)
             if live_values:
                 live_mean = sum(live_values) / len(live_values)
-                feature_drift[feature] = abs(live_mean - baseline) / max(
-                    abs(baseline), 1e-9
-                )
+                feature_drift[feature] = abs(live_mean - baseline) / max(abs(baseline), 1e-9)
 
         max_drift = max(feature_drift.values(), default=0.0)
         if len(observations) >= self.minimum_observations:
