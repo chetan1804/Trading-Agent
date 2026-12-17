@@ -50,7 +50,9 @@ type DashboardPayload = {
     exposure: number;
     exposure_fraction: number;
     max_portfolio_exposure_fraction: number;
+    pending_buy_cost: number;
     open_positions: number;
+    pending_buy_positions: number;
     max_open_positions: number;
     reasons: string[];
   };
@@ -586,6 +588,7 @@ function App() {
               <div><span>Drawdown</span><strong>{(risk.drawdown_fraction * 100).toFixed(1)}% / {(risk.max_drawdown_fraction * 100).toFixed(1)}%</strong></div>
               <div><span>Exposure</span><strong>{formatMoney(risk.exposure)} · {(risk.exposure_fraction * 100).toFixed(1)}% / {(risk.max_portfolio_exposure_fraction * 100).toFixed(1)}%</strong></div>
               <div><span>Open positions</span><strong>{risk.open_positions} / {risk.max_open_positions}</strong></div>
+              <div><span>Reserved by pending buys</span><strong>{formatMoney(risk.pending_buy_cost)} · {risk.pending_buy_positions} {risk.pending_buy_positions === 1 ? "position" : "positions"}</strong></div>
             </div>
             <div className="risk-utilization" aria-label="Risk limit utilization">
               <div>

@@ -30,6 +30,7 @@ class PaperOrderRepository:
             "rejection_reason": order.rejection_reason,
             "idempotency_key": order.idempotency_key,
             "oco_group": order.oco_group,
+            "reference_price": order.reference_price,
         }
         statement = insert(PaperOrderRecord).values(**values)
         statement = statement.on_conflict_do_update(
@@ -65,6 +66,7 @@ class PaperOrderRepository:
                     rejection_reason=record.rejection_reason,
                     idempotency_key=record.idempotency_key,
                     oco_group=record.oco_group,
+                    reference_price=record.reference_price,
                 )
             )
         return orders

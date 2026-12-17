@@ -55,6 +55,8 @@ class Order:
     idempotency_key: str | None = None
     oco_group: str | None = None
     reduce_only: bool = False
+    # Market price used for risk approval; reserves capital until the order is filled.
+    reference_price: float | None = None
 
     def __post_init__(self) -> None:
         if not self.symbol or not self.symbol.strip():

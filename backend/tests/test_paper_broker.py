@@ -312,3 +312,71 @@ def test_partial_fills_create_auditable_executions_and_retry_idempotently() -> N
             timestamp=NOW,
             idempotency_key="fill-request-1",
         )
+
+
+def _risk_broker() -> PaperBroker:
+    return PaperBroker(
+        initial_cash=100_000,
+        risk_manager=RiskManager(enabled=True),
+        fee_rate=0,
+        slippage_bps=0,
+    )
+
+
+def _submit_pending_buy(broker: PaperBroker, symbol: str, quantity: float = 100) -> Order:
+    order = broker.create_order(symbol=symbol, side="BUY", quantity=quantity, stop_price=95)
+    return broker.submit_order(order, market_price=100, timestamp=NOW)
+
+
+def test_unfilled_buys_cannot_overcommit_the_portfolio() -> None:
+    broker = _risk_broker()
+
+    orders = [_submit_pending_buy(broker, f"S{index}") for index in range(15)]
+
+    open_orders = [order for order in orders if order.status is OrderStatus.OPEN]
+    assert len(open_orders) == 8  # 8 x 10,000 reaches the 80% exposure limit.
+    assert orders[8].rejection_reason == "maximum portfolio exposure reached"
+    for order in open_orders:
+        broker.fill_order(order.id, price=100, timestamp=NOW)
+    assert broker.current_exposure == pytest.approx(80_000)
+    assert broker.pending_buy_cost_by_symbol == {}
+
+
+def test_cancelled_and_filled_quantities_release_reserved_capital() -> None:
+    broker = _risk_broker()
+    order = _submit_pending_buy(broker, "DEMO")
+    assert broker.pending_buy_cost_by_symbol == {"DEMO": pytest.approx(10_000)}
+
+    broker.fill_order(order.id, price=100, quantity=40, timestamp=NOW)
+    assert broker.pending_buy_cost_by_symbol == {"DEMO": pytest.approx(6_000)}
+
+    broker.cancel_order(order.id)
+    assert broker.pending_buy_cost_by_symbol == {}
+
+
+def test_pending_reservations_survive_restart_and_include_costs() -> None:
+    original = PaperBroker(risk_manager=RiskManager(enabled=True), fee_rate=0.001, slippage_bps=100)
+    _submit_pending_buy(original, "DEMO", quantity=10)
+
+    restored = PaperBroker(fee_rate=0.001, slippage_bps=100)
+    restored.restore_orders(original.list_orders())
+
+    assert restored.pending_buy_cost_by_symbol == {"DEMO": pytest.approx(1_000 * 1.01 * 1.001)}
+
+
+def test_oco_buy_siblings_reserve_capital_once() -> None:
+    broker = _risk_broker()
+    for limit_price in (100, 98):
+        order = broker.create_order(
+            symbol="DEMO",
+            side="BUY",
+            quantity=50,
+            order_type="LIMIT",
+            limit_price=limit_price,
+            stop_price=95,
+            oco_group="entry",
+        )
+        broker.submit_order(order, market_price=limit_price, timestamp=NOW)
+        assert order.status is OrderStatus.OPEN
+
+    assert broker.pending_buy_cost_by_symbol == {"DEMO": pytest.approx(5_000)}

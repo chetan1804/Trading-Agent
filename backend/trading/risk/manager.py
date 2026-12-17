@@ -30,6 +30,18 @@ class AccountRiskState:
     daily_pnl: float = 0.0
     peak_equity: float | None = None
     last_trade_at_by_symbol: Mapping[str, datetime] = field(default_factory=dict)
+    # Capital committed to submitted but unfilled buys, keyed by symbol.
+    pending_buy_cost_by_symbol: Mapping[str, float] = field(default_factory=dict)
+
+    def pending_buy_cost(self, *, excluding: str | None = None) -> float:
+        return sum(
+            cost for symbol, cost in self.pending_buy_cost_by_symbol.items() if symbol != excluding
+        )
+
+    def committed_position_count(self, *, excluding: str | None = None) -> int:
+        """Count symbols that are held or would be held once pending buys fill."""
+        held = {symbol for symbol, quantity in self.positions.items() if quantity > 0}
+        return len((held | set(self.pending_buy_cost_by_symbol)) - {excluding})
 
 
 @dataclass(frozen=True)
@@ -62,19 +74,21 @@ class RiskManager:
         daily_loss_fraction = max(0.0, -account.daily_pnl) / equity if equity > 0 else 0.0
         exposure_fraction = account.current_exposure / equity if equity > 0 else 0.0
         open_positions = sum(quantity > 0 for quantity in account.positions.values())
+        pending_buy_cost = account.pending_buy_cost()
+        committed_positions = account.committed_position_count()
 
         reasons = []
         if equity <= 0:
             reasons.append("equity must be positive")
-        if account.available_cash <= 0:
+        if account.available_cash - pending_buy_cost <= 0:
             reasons.append("available cash must be positive")
         if equity > 0 and account.daily_pnl <= -daily_loss_limit:
             reasons.append("maximum daily loss reached")
         if drawdown_fraction >= self.limits.max_drawdown_fraction:
             reasons.append("maximum drawdown reached")
-        if equity > 0 and account.current_exposure >= exposure_limit:
+        if equity > 0 and account.current_exposure + pending_buy_cost >= exposure_limit:
             reasons.append("maximum portfolio exposure reached")
-        if open_positions >= self.limits.max_open_positions:
+        if committed_positions >= self.limits.max_open_positions:
             reasons.append("maximum open positions reached")
 
         if not self.enabled:
@@ -96,7 +110,9 @@ class RiskManager:
             "exposure": account.current_exposure,
             "exposure_fraction": exposure_fraction,
             "max_portfolio_exposure_fraction": self.limits.max_portfolio_exposure_fraction,
+            "pending_buy_cost": pending_buy_cost,
             "open_positions": open_positions,
+            "pending_buy_positions": committed_positions - open_positions,
             "max_open_positions": self.limits.max_open_positions,
             "reasons": reasons,
         }
@@ -125,6 +141,11 @@ class RiskManager:
         )
         if invalid_positions:
             return self._reject("position quantities must be finite and non-negative")
+        if any(
+            not math.isfinite(cost) or cost < 0
+            for cost in account.pending_buy_cost_by_symbol.values()
+        ):
+            return self._reject("pending buy costs must be finite and non-negative")
 
         current_quantity = account.positions.get(proposal.symbol, 0.0)
         if proposal.side == "SELL":
@@ -137,10 +158,13 @@ class RiskManager:
             return self._reject("a stop-loss price is required to size a new position")
 
         equity = account.equity
+        # Another pending order for this symbol is either an OCO sibling, of which
+        # only one can fill, or a duplicate that the broker rejects.
+        pending_buy_cost = account.pending_buy_cost(excluding=proposal.symbol)
         max_exposure = equity * self.limits.max_portfolio_exposure_fraction
         max_position_notional = min(
             equity * self.limits.max_position_fraction,
-            max_exposure - account.current_exposure,
+            max_exposure - account.current_exposure - pending_buy_cost,
         )
         if max_position_notional <= 0:
             return self._reject("maximum portfolio exposure reached")
@@ -148,7 +172,7 @@ class RiskManager:
         try:
             size = size_position(
                 equity=equity,
-                available_cash=account.available_cash,
+                available_cash=account.available_cash - pending_buy_cost,
                 entry_price=proposal.entry_price,
                 stop_loss_price=proposal.stop_loss_price,
                 risk_fraction=self.limits.risk_per_trade,
@@ -170,11 +194,13 @@ class RiskManager:
             return "trading kill switch is disabled"
         if account.equity <= 0 or account.available_cash <= 0:
             return "equity and available cash must be positive"
+        if account.available_cash <= account.pending_buy_cost(excluding=proposal.symbol):
+            return "available cash is reserved by pending buy orders"
         if account.current_exposure < 0:
             return "current exposure cannot be negative"
         if current_quantity > 0:
             return "symbol already has an open long position"
-        open_positions = sum(quantity > 0 for quantity in account.positions.values())
+        open_positions = account.committed_position_count(excluding=proposal.symbol)
         if open_positions >= self.limits.max_open_positions:
             return "maximum open positions reached"
         if account.daily_pnl <= -account.equity * self.limits.max_daily_loss_fraction:

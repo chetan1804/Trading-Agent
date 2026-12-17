@@ -152,3 +152,39 @@ def test_non_finite_account_values_are_rejected() -> None:
 
     assert not decision.approved
     assert "must be finite" in decision.reason
+
+
+def test_pending_buys_count_towards_cash_exposure_and_position_limits() -> None:
+    manager = RiskManager(RiskLimits(max_open_positions=2), enabled=True)
+
+    near_exposure = manager.evaluate(
+        _proposal(),
+        _account(current_exposure=50_000, pending_buy_cost_by_symbol={"OTHER": 29_000}),
+    )
+    assert near_exposure.approved
+    assert near_exposure.capital_required == pytest.approx(1_000)
+
+    at_exposure = manager.evaluate(
+        _proposal(), _account(pending_buy_cost_by_symbol={"OTHER": 80_000})
+    )
+    assert at_exposure.reason == "maximum portfolio exposure reached"
+
+    no_cash = manager.evaluate(
+        _proposal(),
+        _account(available_cash=5_000, pending_buy_cost_by_symbol={"OTHER": 5_000}),
+    )
+    assert no_cash.reason == "available cash is reserved by pending buy orders"
+
+    # A partially filled order is one position, not two.
+    partly_filled = _account(positions={"OTHER": 1}, pending_buy_cost_by_symbol={"OTHER": 100})
+    assert manager.evaluate(_proposal(), partly_filled).approved
+    full = _account(positions={"OTHER": 1}, pending_buy_cost_by_symbol={"THIRD": 100})
+    assert manager.evaluate(_proposal(), full).reason == "maximum open positions reached"
+    assert manager.status_snapshot(full)["pending_buy_positions"] == 1
+    assert manager.status_snapshot(full)["status"] == "blocked"
+
+
+def test_pending_buys_do_not_block_reducing_a_position() -> None:
+    account = _account(positions={"DEMO": 5}, pending_buy_cost_by_symbol={"OTHER": 500_000})
+
+    assert RiskManager().evaluate(_proposal("SELL"), account).approved

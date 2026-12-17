@@ -66,6 +66,39 @@ class PaperBroker:
         )
 
     @property
+    def pending_buy_cost_by_symbol(self) -> dict[str, float]:
+        """Estimated cash needed to fill each symbol's submitted buy orders.
+
+        Includes slippage and fees. Only one order of an OCO group can fill, so
+        a symbol reserves its most expensive pending order rather than the sum.
+        """
+        pending: dict[str, float] = {}
+        for order in self.orders.values():
+            # NEW orders have not passed risk checks and cannot be filled.
+            if not order.is_buy or not order.is_active or order.status is OrderStatus.NEW:
+                continue
+            cost = (
+                order.remaining_quantity
+                * self._reservation_price(order)
+                * (1 + self.slippage_bps / 10_000)
+                * (1 + self.fee_rate)
+            )
+            pending[order.symbol] = max(pending.get(order.symbol, 0.0), cost)
+        return pending
+
+    def _reservation_price(self, order: Order) -> float:
+        if order.order_type == "LIMIT" and order.limit_price is not None:
+            return order.limit_price
+        # Orders stored before reference prices were recorded use the best known price.
+        return (
+            order.reference_price
+            or self.last_prices.get(order.symbol)
+            or order.limit_price
+            or order.stop_price
+            or 0.0
+        )
+
+    @property
     def daily_pnl(self) -> float:
         """Net realized P&L for the current IST calendar day."""
         return self.daily_pnl_on(datetime.now(UTC))
@@ -288,6 +321,7 @@ class PaperBroker:
                 return order.reject(
                     "order quantity exceeds the quantity approved by risk management"
                 )
+            order.reference_price = float(reference_price)
 
         order.submit()
         return order
@@ -509,6 +543,7 @@ class PaperBroker:
             available_cash=self.cash,
             current_exposure=self.current_exposure,
             positions=dict(self.positions),
+            pending_buy_cost_by_symbol=self.pending_buy_cost_by_symbol,
             daily_pnl=self.daily_pnl if as_of is None else self.daily_pnl_on(as_of),
             peak_equity=self.peak_equity,
             last_trade_at_by_symbol=dict(self.last_trade_at_by_symbol),
