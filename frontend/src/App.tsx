@@ -141,7 +141,7 @@ type BackgroundJob = {
 };
 
 const API_ORIGIN = (import.meta.env.VITE_API_URL as string | undefined)?.trim() || "";
-const API_URL = API_ORIGIN ? `${API_ORIGIN}/api/dashboard/overview` : "http://localhost:8001";
+const DASHBOARD_URL = `${API_ORIGIN}/api/dashboard/overview`;
 const money = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
@@ -419,7 +419,7 @@ function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(API_URL);
+      const response = await fetch(DASHBOARD_URL);
       if (!response.ok) throw new Error(`API returned ${response.status}`);
       setData((await response.json()) as DashboardPayload);
       setError(null);
@@ -527,7 +527,7 @@ function App() {
 
         {error && (
           <section className="notice" role="alert">
-            <div><strong>Dashboard data unavailable</strong><p>{error}. Check that the API is running at {API_URL.replace("/api/dashboard/overview", "")}.</p></div>
+            <div><strong>Dashboard data unavailable</strong><p>{error}. Check that the API is running{API_ORIGIN ? ` at ${API_ORIGIN}` : ""}.</p></div>
             <button onClick={() => void refresh()}>Retry</button>
           </section>
         )}
