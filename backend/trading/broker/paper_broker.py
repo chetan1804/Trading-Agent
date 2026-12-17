@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from trading.broker.order import Execution, Order, OrderStatus
 from trading.risk.manager import AccountRiskState, RiskDecision, RiskManager, TradeProposal
+
+# Indian markets define the trading day; IST has no daylight-saving changes.
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 
 @dataclass(frozen=True)
@@ -35,7 +38,6 @@ class PaperBroker:
         self.risk_manager = risk_manager
         self.fee_rate = float(fee_rate)
         self.slippage_bps = float(slippage_bps)
-        self.daily_pnl = 0.0
         self.peak_equity = self.initial_cash
         self.last_trade_at_by_symbol: dict[str, datetime] = {}
         self.last_market_timestamp_by_symbol: dict[str, datetime] = {}
@@ -61,6 +63,30 @@ class PaperBroker:
             self.last_prices.get(symbol, 0.0) * quantity - self.position_cost_basis.get(symbol, 0.0)
             for symbol, quantity in self.positions.items()
             if quantity > 0
+        )
+
+    @property
+    def daily_pnl(self) -> float:
+        """Net realized P&L for the current IST calendar day."""
+        return self.daily_pnl_on(datetime.now(UTC))
+
+    def daily_pnl_on(self, moment: datetime) -> float:
+        """Net realized P&L from fills on the IST calendar day containing ``moment``.
+
+        Derived from the durable fill ledger, so it rolls over at midnight IST
+        and stays correct across restarts without a separate reset.
+        """
+        if moment.tzinfo is None:
+            raise ValueError("daily P&L moment must be timezone-aware")
+        trading_day = moment.astimezone(IST).date()
+        return sum(
+            (
+                execution.realized_pnl
+                for execution in self.executions
+                if execution.realized_pnl is not None
+                and execution.executed_at.astimezone(IST).date() == trading_day
+            ),
+            0.0,
         )
 
     def create_order(
@@ -161,7 +187,10 @@ class PaperBroker:
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
-        """Restore a previously persisted paper account snapshot."""
+        """Restore a previously persisted paper account snapshot.
+
+        Daily P&L is derived from restored executions, not from the snapshot.
+        """
         self.initial_cash = float(state["initial_cash"])
         self.cash = float(state["cash"])
         self.positions = {key: float(value) for key, value in state["positions"].items()}
@@ -170,7 +199,6 @@ class PaperBroker:
             key: float(value) for key, value in state["position_cost_basis"].items()
         }
         self.realized_pnl = float(state["realized_pnl"])
-        self.daily_pnl = float(state["daily_pnl"])
         self.peak_equity = float(state["peak_equity"])
         self.last_trade_at_by_symbol = {
             symbol: datetime.fromisoformat(timestamp)
@@ -243,12 +271,13 @@ class PaperBroker:
             )
             if reference_price is None or reference_price <= 0:
                 raise ValueError("market price must be positive for risk evaluation")
-            account = self._risk_account()
+            evaluated_at = timestamp or datetime.now(UTC)
+            account = self.risk_account(as_of=evaluated_at)
             proposal = TradeProposal(
                 symbol=order.symbol,
                 side=order.side,
                 entry_price=float(reference_price),
-                timestamp=timestamp or datetime.now(UTC),
+                timestamp=evaluated_at,
                 stop_loss_price=order.stop_price,
                 reduce_quantity=None,
             )
@@ -353,7 +382,6 @@ class PaperBroker:
             realized = (adjusted_price - avg_cost) * fill_quantity
             net_realized = realized - fee
             self.realized_pnl += net_realized
-            self.daily_pnl += net_realized
             next_position = current - fill_quantity
             if next_position == 0:
                 self.positions.pop(order.symbol, None)
@@ -474,17 +502,14 @@ class PaperBroker:
             raise KeyError(f"unknown order id {order_id}")
         return order.cancel()
 
-    def _risk_account(self) -> AccountRiskState:
+    def risk_account(self, *, as_of: datetime | None = None) -> AccountRiskState:
+        """Expose a risk snapshot without allowing state mutation."""
         return AccountRiskState(
             equity=self.equity,
             available_cash=self.cash,
             current_exposure=self.current_exposure,
             positions=dict(self.positions),
-            daily_pnl=self.daily_pnl,
+            daily_pnl=self.daily_pnl if as_of is None else self.daily_pnl_on(as_of),
             peak_equity=self.peak_equity,
             last_trade_at_by_symbol=dict(self.last_trade_at_by_symbol),
         )
-
-    def risk_account(self) -> AccountRiskState:
-        """Expose a snapshot for orchestration without allowing state mutation."""
-        return self._risk_account()

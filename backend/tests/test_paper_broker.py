@@ -109,7 +109,68 @@ def test_market_bar_triggers_gap_through_stop_and_marks_close() -> None:
     assert stop.avg_fill_price == pytest.approx(90)
     assert broker.positions == {}
     assert broker.last_prices["DEMO"] == pytest.approx(92)
-    assert broker.daily_pnl == pytest.approx(-100)
+    assert broker.daily_pnl_on(NOW) == pytest.approx(-100)
+
+
+def _broker_with_realized_loss(closed_at: datetime) -> PaperBroker:
+    """Realize a loss of 2,200, beyond the default 2% daily limit on 100,000."""
+    broker = PaperBroker(
+        initial_cash=100_000,
+        risk_manager=RiskManager(enabled=True),
+        fee_rate=0,
+        slippage_bps=0,
+    )
+    opened_at = closed_at - timedelta(minutes=1)
+    entry = broker.create_order(symbol="LOSS", side="BUY", quantity=100, stop_price=95)
+    broker.submit_order(entry, market_price=100, timestamp=opened_at)
+    broker.fill_order(entry.id, price=100, timestamp=opened_at)
+    exit_order = broker.create_order(symbol="LOSS", side="SELL", quantity=100, reduce_only=True)
+    broker.submit_order(exit_order, market_price=78, timestamp=closed_at)
+    broker.fill_order(exit_order.id, price=78, timestamp=closed_at)
+    return broker
+
+
+def _submit_buy(broker: PaperBroker, symbol: str, timestamp: datetime) -> Order:
+    order = broker.create_order(symbol=symbol, side="BUY", quantity=1, stop_price=95)
+    return broker.submit_order(order, market_price=100, timestamp=timestamp)
+
+
+def test_daily_loss_limit_resets_at_midnight_ist() -> None:
+    # 18:30 UTC is midnight IST, so the limit must not wait for the UTC date to change.
+    midnight_ist = datetime(2024, 1, 2, 18, 30, tzinfo=UTC)
+    broker = _broker_with_realized_loss(midnight_ist - timedelta(hours=2))
+
+    blocked = _submit_buy(broker, "BEFORE", midnight_ist - timedelta(seconds=1))
+    assert blocked.status is OrderStatus.REJECTED
+    assert blocked.rejection_reason == "maximum daily loss reached"
+
+    allowed = _submit_buy(broker, "AFTER", midnight_ist)
+    assert allowed.status is OrderStatus.OPEN
+    assert broker.daily_pnl_on(midnight_ist) == 0
+    assert broker.realized_pnl == pytest.approx(-2_200)
+
+
+def test_daily_loss_limit_does_not_reset_at_midnight_utc() -> None:
+    closed_at = datetime(2024, 1, 2, 23, 0, tzinfo=UTC)
+    broker = _broker_with_realized_loss(closed_at)
+
+    order = _submit_buy(broker, "NEXT", datetime(2024, 1, 3, 4, 0, tzinfo=UTC))
+
+    assert order.rejection_reason == "maximum daily loss reached"
+
+
+def test_daily_loss_limit_survives_restart_and_still_resets() -> None:
+    closed_at = datetime(2024, 1, 2, 6, 0, tzinfo=UTC)
+    original = _broker_with_realized_loss(closed_at)
+    restored = PaperBroker(risk_manager=RiskManager(enabled=True))
+    restored.restore_executions(original.list_executions())
+    restored.restore_state(original.snapshot_state())
+
+    same_day = _submit_buy(restored, "SAME", closed_at + timedelta(hours=1))
+    next_day = _submit_buy(restored, "NEXT", closed_at + timedelta(days=1))
+
+    assert same_day.rejection_reason == "maximum daily loss reached"
+    assert next_day.status is OrderStatus.OPEN
 
 
 def test_limit_fill_respects_limit_price_after_slippage() -> None:
