@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from trading.broker.order import Execution, Order
-from trading.broker.paper_broker import PaperBroker
+from trading.broker.paper_broker import FillBlockedByRisk, PaperBroker
 from trading.portfolio.manager import PortfolioManager
 
 from app.core.security import require_api_key
@@ -278,6 +278,10 @@ async def fill_paper_trade(
         )
     except KeyError as error:
         raise HTTPException(status_code=404, detail="paper order not found") from error
+    except FillBlockedByRisk as error:
+        # The broker cancelled the order; keep the database in step before reporting.
+        await _save_order(request, error.order)
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     executions = broker.executions_for_orders({order.id})

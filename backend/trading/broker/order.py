@@ -118,12 +118,14 @@ class Order:
         self.status = OrderStatus.OPEN
         return self
 
-    def cancel(self) -> Order:
+    def cancel(self, *, reason: str | None = None) -> Order:
         if self.status is OrderStatus.FILLED:
             raise ValueError("cannot cancel a filled order")
         if self.status in {OrderStatus.REJECTED, OrderStatus.CANCELLED, OrderStatus.CANCELED}:
             return self
         self.status = OrderStatus.CANCELLED
+        if reason is not None:
+            self.rejection_reason = reason
         return self
 
     def reject(self, reason: str) -> Order:

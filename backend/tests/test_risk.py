@@ -188,3 +188,34 @@ def test_pending_buys_do_not_block_reducing_a_position() -> None:
     account = _account(positions={"DEMO": 5}, pending_buy_cost_by_symbol={"OTHER": 500_000})
 
     assert RiskManager().evaluate(_proposal("SELL"), account).approved
+
+
+def test_buy_fill_is_rechecked_against_current_limits() -> None:
+    manager = RiskManager(enabled=True)
+
+    def check(fill_cost: float = 10_000, held_value: float = 0, **overrides: object) -> str | None:
+        return manager.evaluate_buy_fill(
+            symbol="DEMO",
+            fill_cost=fill_cost,
+            held_value=held_value,
+            account=_account(**overrides),
+        )
+
+    assert check() is None
+    # The fill's own reservation does not count against it; other symbols' do.
+    assert check(pending_buy_cost_by_symbol={"DEMO": 10_000, "OTHER": 70_000}) is None
+    assert check(fill_cost=10_001) == "fill would exceed the maximum position size"
+    assert check(fill_cost=4_000, held_value=6_001) == (
+        "fill would exceed the maximum position size"
+    )
+    assert check(current_exposure=60_000, pending_buy_cost_by_symbol={"OTHER": 10_001}) == (
+        "fill would exceed the maximum portfolio exposure"
+    )
+    assert check(available_cash=15_000, pending_buy_cost_by_symbol={"OTHER": 5_001}) == (
+        "fill cost exceeds cash not reserved by other pending buys"
+    )
+    assert check(daily_pnl=-2_000) == "maximum daily loss reached"
+    assert check(peak_equity=120_000) == "maximum drawdown reached"
+
+    manager.set_enabled(False)
+    assert check() == "trading kill switch is disabled"

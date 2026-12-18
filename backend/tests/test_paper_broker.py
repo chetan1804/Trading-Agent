@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from trading.broker.order import Order, OrderStatus
-from trading.broker.paper_broker import PaperBroker
+from trading.broker.paper_broker import FillBlockedByRisk, PaperBroker
 from trading.risk.manager import RiskDecision, RiskManager
 
 NOW = datetime(2024, 1, 2, tzinfo=UTC)
@@ -380,3 +380,99 @@ def test_oco_buy_siblings_reserve_capital_once() -> None:
         assert order.status is OrderStatus.OPEN
 
     assert broker.pending_buy_cost_by_symbol == {"DEMO": pytest.approx(5_000)}
+
+
+def test_buy_fill_is_blocked_when_kill_switch_is_turned_off_after_approval() -> None:
+    broker = _risk_broker()
+    order = _submit_pending_buy(broker, "DEMO")
+    assert order.status is OrderStatus.OPEN
+
+    broker.risk_manager.set_enabled(False)
+    with pytest.raises(FillBlockedByRisk, match="trading kill switch is disabled"):
+        broker.fill_order(order.id, price=100, timestamp=NOW)
+
+    assert order.status is OrderStatus.CANCELLED
+    assert order.rejection_reason == "trading kill switch is disabled"
+    assert broker.cash == pytest.approx(100_000)
+    assert broker.positions == {}
+    assert broker.executions == []
+    assert broker.pending_buy_cost_by_symbol == {}
+
+
+def test_buy_fill_is_rechecked_at_the_actual_fill_price() -> None:
+    broker = _risk_broker()
+    order = _submit_pending_buy(broker, "DEMO")  # 100 shares fill the 10% position limit.
+
+    broker.fill_order(order.id, price=100, quantity=50, timestamp=NOW)
+    # 5,000 already held plus 50 more at 110 would be a 10,500 position.
+    with pytest.raises(FillBlockedByRisk, match="maximum position size"):
+        broker.fill_order(order.id, price=110, timestamp=NOW)
+
+    assert order.status is OrderStatus.CANCELLED
+    assert order.filled_quantity == pytest.approx(50)
+    assert broker.positions == {"DEMO": pytest.approx(50)}
+
+
+def test_full_size_buy_fills_at_the_reference_price_despite_costs() -> None:
+    broker = PaperBroker(
+        initial_cash=100_000,
+        risk_manager=RiskManager(enabled=True),
+        fee_rate=0.001,
+        slippage_bps=50,
+    )
+    # 100 shares at 100 is exactly 10% of equity, but costs make it 10,060.
+    too_big = broker.create_order(symbol="DEMO", side="BUY", quantity=100, stop_price=95)
+    broker.submit_order(too_big, market_price=100, timestamp=NOW)
+    assert too_big.rejection_reason == (
+        "order quantity exceeds the quantity approved by risk management"
+    )
+
+    order = broker.create_order(symbol="DEMO", side="BUY", quantity=99.4, stop_price=95)
+    broker.submit_order(order, market_price=100, timestamp=NOW)
+    assert order.status is OrderStatus.OPEN
+    broker.fill_order(order.id, price=100, timestamp=NOW)
+
+    assert order.status is OrderStatus.FILLED
+    assert broker.current_exposure == pytest.approx(9_994, rel=1e-3)
+
+
+def test_risk_blocked_fill_does_not_block_selling() -> None:
+    broker = _risk_broker()
+    entry = _submit_pending_buy(broker, "DEMO")
+    broker.fill_order(entry.id, price=100, timestamp=NOW)
+    broker.risk_manager.set_enabled(False)
+
+    exit_order = broker.create_order(symbol="DEMO", side="SELL", quantity=100, reduce_only=True)
+    broker.submit_order(exit_order, market_price=100, timestamp=NOW)
+    broker.fill_order(exit_order.id, price=100, timestamp=NOW)
+
+    assert exit_order.status is OrderStatus.FILLED
+    assert broker.positions == {}
+
+
+def test_market_bar_cancels_a_buy_that_fails_the_fill_check() -> None:
+    broker = _risk_broker()
+    order = broker.create_order(
+        symbol="DEMO",
+        side="BUY",
+        quantity=100,
+        order_type="LIMIT",
+        limit_price=100,
+        stop_price=95,
+    )
+    broker.submit_order(order, market_price=100, timestamp=NOW)
+    broker.risk_manager.set_enabled(False)
+
+    match = broker.process_market_bar(
+        symbol="DEMO",
+        open_price=101,
+        high=102,
+        low=99,
+        close=100,
+        timestamp=NOW + timedelta(minutes=1),
+    )
+
+    assert match.triggered_orders == []
+    assert match.cancelled_orders == [order]
+    assert order.rejection_reason == "trading kill switch is disabled"
+    assert broker.positions == {}

@@ -490,6 +490,33 @@ def test_paper_fill_api_uses_execution_idempotency_key(monkeypatch) -> None:
         assert conflict.status_code == 409
 
 
+def test_paper_fill_api_saves_order_cancelled_by_fill_risk_check(monkeypatch) -> None:
+    from app.api.routes import paper_trading
+    from trading.broker.order import OrderStatus
+
+    saved = []
+
+    async def record_order(request, order) -> None:
+        saved.append((order.id, order.status))
+
+    monkeypatch.setattr(paper_trading, "_save_order", record_order)
+    app = create_app(Settings(app_env="test", enable_trading=False))
+    with TestClient(app) as client:
+        broker = app.state.paper_broker
+        broker.risk_manager.set_enabled(True)
+        order = broker.create_order(symbol="DEMO", side="BUY", quantity=10, stop_price=95)
+        broker.submit_order(order, market_price=100)
+        assert order.status is OrderStatus.OPEN
+        broker.risk_manager.set_enabled(False)
+
+        response = client.post(f"/api/paper-trading/orders/{order.id}/fill", json={"price": 100})
+
+        assert response.status_code == 409
+        assert "trading kill switch is disabled" in response.json()["detail"]
+        assert saved == [(order.id, OrderStatus.CANCELLED)]
+        assert broker.positions == {}
+
+
 def test_ai_sentiment_api_endpoint_works() -> None:
     app = create_app(Settings(enable_trading=False))
     with TestClient(app) as client:

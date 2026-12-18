@@ -12,6 +12,14 @@ from trading.risk.manager import AccountRiskState, RiskDecision, RiskManager, Tr
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 
+class FillBlockedByRisk(ValueError):
+    """A buy fill failed the fill-time risk check; the order has been cancelled."""
+
+    def __init__(self, order: Order) -> None:
+        super().__init__(f"fill blocked by risk management: {order.rejection_reason}")
+        self.order = order
+
+
 @dataclass(frozen=True)
 class MarketBarMatch:
     triggered_orders: list[Order]
@@ -77,14 +85,15 @@ class PaperBroker:
             # NEW orders have not passed risk checks and cannot be filled.
             if not order.is_buy or not order.is_active or order.status is OrderStatus.NEW:
                 continue
-            cost = (
-                order.remaining_quantity
-                * self._reservation_price(order)
-                * (1 + self.slippage_bps / 10_000)
-                * (1 + self.fee_rate)
+            cost = order.remaining_quantity * self._expected_unit_cost(
+                self._reservation_price(order)
             )
             pending[order.symbol] = max(pending.get(order.symbol, 0.0), cost)
         return pending
+
+    def _expected_unit_cost(self, price: float) -> float:
+        """Cash needed per share bought at `price`, including slippage and fees."""
+        return price * (1 + self.slippage_bps / 10_000) * (1 + self.fee_rate)
 
     def _reservation_price(self, order: Order) -> float:
         if order.order_type == "LIMIT" and order.limit_price is not None:
@@ -309,7 +318,13 @@ class PaperBroker:
             proposal = TradeProposal(
                 symbol=order.symbol,
                 side=order.side,
-                entry_price=float(reference_price),
+                # Size buys on the expected all-in cost so that a fill at the
+                # reference price still fits the limits it is re-checked against.
+                entry_price=(
+                    self._expected_unit_cost(float(reference_price))
+                    if order.is_buy
+                    else float(reference_price)
+                ),
                 timestamp=evaluated_at,
                 stop_loss_price=order.stop_price,
                 reduce_quantity=None,
@@ -398,6 +413,18 @@ class PaperBroker:
             raise ValueError("insufficient paper cash to fill order")
         if order.side == "SELL" and fill_quantity > self.positions.get(order.symbol, 0.0):
             raise ValueError("sell fill quantity exceeds the open paper position")
+        if order.side == "BUY" and self.risk_manager is not None:
+            # Limits, prices and the kill switch may have changed since approval.
+            blocked_reason = self.risk_manager.evaluate_buy_fill(
+                symbol=order.symbol,
+                fill_cost=notional + fee,
+                held_value=self.positions.get(order.symbol, 0.0)
+                * self.last_prices.get(order.symbol, 0.0),
+                account=self.risk_account(as_of=executed_at),
+            )
+            if blocked_reason is not None:
+                order.cancel(reason=blocked_reason)
+                raise FillBlockedByRisk(order)
 
         net_realized: float | None = None
         order.apply_fill(fill_quantity, adjusted_price)
@@ -508,11 +535,15 @@ class PaperBroker:
                 elif order.side == "SELL" and high >= order.limit_price:
                     reference_price = max(open_price, order.limit_price)
             if reference_price is not None:
-                self.fill_order(
-                    order.id,
-                    price=reference_price,
-                    timestamp=event_time,
-                )
+                try:
+                    self.fill_order(
+                        order.id,
+                        price=reference_price,
+                        timestamp=event_time,
+                    )
+                except FillBlockedByRisk:
+                    cancelled.append(order)
+                    continue
                 triggered.append(order)
                 if order.oco_group is not None:
                     triggered_groups.add(order.oco_group)

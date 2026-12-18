@@ -11,6 +11,11 @@ from trading.risk.position_sizing import PositionSize, size_position
 logger = logging.getLogger(__name__)
 
 
+def _exceeds(amount: float, limit: float) -> bool:
+    """Compare money amounts, ignoring floating-point rounding noise."""
+    return amount > limit + max(abs(limit), 1.0) * 1e-9
+
+
 @dataclass(frozen=True)
 class TradeProposal:
     symbol: str
@@ -183,6 +188,48 @@ class RiskManager:
         if size.quantity <= 0:
             return self._reject("no positive position size fits the risk limits")
         return self._approve(size)
+
+    def evaluate_buy_fill(
+        self,
+        *,
+        symbol: str,
+        fill_cost: float,
+        held_value: float,
+        account: AccountRiskState,
+    ) -> str | None:
+        """Re-check an approved buy when it fills; return why it is blocked, if it is.
+
+        `fill_cost` is the cash this fill takes, including slippage and fees, and
+        `held_value` is the market value already held in the symbol, such as from
+        earlier partial fills. Cooldown and open-position-count checks are not repeated: they
+        apply to the decision to trade, which was approved when the order was placed.
+        """
+        if not self.enabled:
+            return "trading kill switch is disabled"
+        values = (fill_cost, held_value, account.equity, account.available_cash, account.daily_pnl)
+        if not all(math.isfinite(value) for value in values):
+            return "fill and account risk values must be finite"
+        if account.equity <= 0:
+            return "equity must be positive"
+        if account.daily_pnl <= -account.equity * self.limits.max_daily_loss_fraction:
+            return "maximum daily loss reached"
+        peak_equity = account.peak_equity if account.peak_equity is not None else account.equity
+        if peak_equity > 0 and (peak_equity - account.equity) / peak_equity >= (
+            self.limits.max_drawdown_fraction
+        ):
+            return "maximum drawdown reached"
+
+        # Other symbols' pending buys keep their reservations; this order's own
+        # reservation (and any OCO sibling's) is replaced by the fill itself.
+        reserved = account.pending_buy_cost(excluding=symbol)
+        if _exceeds(fill_cost, account.available_cash - reserved):
+            return "fill cost exceeds cash not reserved by other pending buys"
+        if _exceeds(held_value + fill_cost, account.equity * self.limits.max_position_fraction):
+            return "fill would exceed the maximum position size"
+        max_exposure = account.equity * self.limits.max_portfolio_exposure_fraction
+        if _exceeds(account.current_exposure + reserved + fill_cost, max_exposure):
+            return "fill would exceed the maximum portfolio exposure"
+        return None
 
     def _buy_block_reason(
         self,
