@@ -121,7 +121,7 @@ def _broker_with_realized_loss(closed_at: datetime) -> PaperBroker:
         slippage_bps=0,
     )
     opened_at = closed_at - timedelta(minutes=1)
-    entry = broker.create_order(symbol="LOSS", side="BUY", quantity=100, stop_price=95)
+    entry = broker.create_order(symbol="LOSS", side="BUY", quantity=100, stop_loss_price=95)
     broker.submit_order(entry, market_price=100, timestamp=opened_at)
     broker.fill_order(entry.id, price=100, timestamp=opened_at)
     exit_order = broker.create_order(symbol="LOSS", side="SELL", quantity=100, reduce_only=True)
@@ -131,7 +131,7 @@ def _broker_with_realized_loss(closed_at: datetime) -> PaperBroker:
 
 
 def _submit_buy(broker: PaperBroker, symbol: str, timestamp: datetime) -> Order:
-    order = broker.create_order(symbol=symbol, side="BUY", quantity=1, stop_price=95)
+    order = broker.create_order(symbol=symbol, side="BUY", quantity=1, stop_loss_price=95)
     return broker.submit_order(order, market_price=100, timestamp=timestamp)
 
 
@@ -324,7 +324,7 @@ def _risk_broker() -> PaperBroker:
 
 
 def _submit_pending_buy(broker: PaperBroker, symbol: str, quantity: float = 100) -> Order:
-    order = broker.create_order(symbol=symbol, side="BUY", quantity=quantity, stop_price=95)
+    order = broker.create_order(symbol=symbol, side="BUY", quantity=quantity, stop_loss_price=95)
     return broker.submit_order(order, market_price=100, timestamp=NOW)
 
 
@@ -373,7 +373,7 @@ def test_oco_buy_siblings_reserve_capital_once() -> None:
             quantity=50,
             order_type="LIMIT",
             limit_price=limit_price,
-            stop_price=95,
+            stop_loss_price=95,
             oco_group="entry",
         )
         broker.submit_order(order, market_price=limit_price, timestamp=NOW)
@@ -421,13 +421,13 @@ def test_full_size_buy_fills_at_the_reference_price_despite_costs() -> None:
         slippage_bps=50,
     )
     # 100 shares at 100 is exactly 10% of equity, but costs make it 10,060.
-    too_big = broker.create_order(symbol="DEMO", side="BUY", quantity=100, stop_price=95)
+    too_big = broker.create_order(symbol="DEMO", side="BUY", quantity=100, stop_loss_price=95)
     broker.submit_order(too_big, market_price=100, timestamp=NOW)
     assert too_big.rejection_reason == (
         "order quantity exceeds the quantity approved by risk management"
     )
 
-    order = broker.create_order(symbol="DEMO", side="BUY", quantity=99.4, stop_price=95)
+    order = broker.create_order(symbol="DEMO", side="BUY", quantity=99.4, stop_loss_price=95)
     broker.submit_order(order, market_price=100, timestamp=NOW)
     assert order.status is OrderStatus.OPEN
     broker.fill_order(order.id, price=100, timestamp=NOW)
@@ -458,7 +458,7 @@ def test_market_bar_cancels_a_buy_that_fails_the_fill_check() -> None:
         quantity=100,
         order_type="LIMIT",
         limit_price=100,
-        stop_price=95,
+        stop_loss_price=95,
     )
     broker.submit_order(order, market_price=100, timestamp=NOW)
     broker.risk_manager.set_enabled(False)
@@ -475,4 +475,93 @@ def test_market_bar_cancels_a_buy_that_fails_the_fill_check() -> None:
     assert match.triggered_orders == []
     assert match.cancelled_orders == [order]
     assert order.rejection_reason == "trading kill switch is disabled"
+    assert broker.positions == {}
+
+
+def test_buy_stop_order_is_sized_from_its_trigger_and_fills_when_triggered() -> None:
+    broker = _risk_broker()
+    order = broker.create_order(
+        symbol="DEMO",
+        side="BUY",
+        quantity=90,
+        order_type="STOP",
+        stop_price=110,
+        stop_loss_price=104.5,
+    )
+    broker.submit_order(order, market_price=100, timestamp=NOW)
+    # 90 shares x 110 fits the 10,000 position limit; at 100 it would allow 100 shares.
+    assert order.status is OrderStatus.OPEN
+    assert order.reference_price == pytest.approx(110)
+
+    untouched = broker.process_market_bar(
+        symbol="DEMO", open_price=100, high=105, low=99, close=104, timestamp=NOW
+    )
+    assert untouched.triggered_orders == []
+    triggered = broker.process_market_bar(
+        symbol="DEMO",
+        open_price=104,
+        high=112,
+        low=103,
+        close=111,
+        timestamp=NOW + timedelta(minutes=1),
+    )
+
+    assert triggered.triggered_orders == [order]
+    assert order.avg_fill_price == pytest.approx(110)
+    assert broker.positions == {"DEMO": pytest.approx(90)}
+
+
+def test_buy_stop_order_too_large_for_its_trigger_price_is_rejected() -> None:
+    broker = _risk_broker()
+    order = broker.create_order(
+        symbol="DEMO",
+        side="BUY",
+        quantity=100,
+        order_type="STOP",
+        stop_price=110,
+        stop_loss_price=104.5,
+    )
+    broker.submit_order(order, market_price=100, timestamp=NOW)
+
+    assert order.rejection_reason == (
+        "order quantity exceeds the quantity approved by risk management"
+    )
+
+
+def test_stop_price_is_only_a_trigger_and_stop_loss_only_applies_to_buys() -> None:
+    with pytest.raises(ValueError, match="use stop_loss_price"):
+        Order(symbol="DEMO", side="BUY", quantity=1, stop_price=95)
+    with pytest.raises(ValueError, match="buy orders only"):
+        Order(symbol="DEMO", side="SELL", quantity=1, stop_loss_price=95)
+    with pytest.raises(ValueError, match="below the entry price"):
+        Order(
+            symbol="DEMO",
+            side="BUY",
+            quantity=1,
+            order_type="STOP",
+            stop_price=110,
+            stop_loss_price=110,
+        )
+    with pytest.raises(ValueError, match="below the entry price"):
+        Order(
+            symbol="DEMO",
+            side="BUY",
+            quantity=1,
+            order_type="LIMIT",
+            limit_price=100,
+            stop_loss_price=101,
+        )
+
+
+def test_buy_fill_after_a_gap_up_is_blocked_when_stop_loss_risk_is_too_high() -> None:
+    broker = _risk_broker()
+    # A 20-point stop sizes the trade by risk: 1,000 / 20 = 50 shares.
+    order = broker.create_order(symbol="DEMO", side="BUY", quantity=50, stop_loss_price=80)
+    broker.submit_order(order, market_price=100, timestamp=NOW)
+    assert order.status is OrderStatus.OPEN
+
+    with pytest.raises(FillBlockedByRisk, match="maximum risk per trade"):
+        broker.fill_order(order.id, price=101, timestamp=NOW)
+
+    assert order.status is OrderStatus.CANCELLED
     assert broker.positions == {}

@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -10,6 +11,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,6 +67,10 @@ class PaperOrderRecord(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     oco_group: Mapped[str | None] = mapped_column(String(64))
     reference_price: Mapped[float | None] = mapped_column(Float)
+    stop_loss_price: Mapped[float | None] = mapped_column(Float)
+    reduce_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
 
 class PaperExecutionRecord(Base):

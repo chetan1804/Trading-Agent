@@ -140,6 +140,7 @@ class PaperBroker:
         order_type: str = "MARKET",
         limit_price: float | None = None,
         stop_price: float | None = None,
+        stop_loss_price: float | None = None,
         reduce_only: bool = False,
         idempotency_key: str | None = None,
         oco_group: str | None = None,
@@ -157,6 +158,7 @@ class PaperBroker:
                     and existing.order_type == order_type
                     and existing.limit_price == limit_price
                     and existing.stop_price == stop_price
+                    and existing.stop_loss_price == stop_loss_price
                     and existing.oco_group == oco_group
                     and existing.reduce_only == reduce_only
                 )
@@ -170,6 +172,7 @@ class PaperBroker:
             order_type=order_type,
             limit_price=limit_price,
             stop_price=stop_price,
+            stop_loss_price=stop_loss_price,
             idempotency_key=idempotency_key,
             oco_group=oco_group,
             reduce_only=reduce_only,
@@ -313,6 +316,9 @@ class PaperBroker:
             )
             if reference_price is None or reference_price <= 0:
                 raise ValueError("market price must be positive for risk evaluation")
+            if order.is_buy and order.order_type == "STOP" and order.stop_price is not None:
+                # A buy stop fills at its trigger or higher.
+                reference_price = max(reference_price, order.stop_price)
             evaluated_at = timestamp or datetime.now(UTC)
             account = self.risk_account(as_of=evaluated_at)
             proposal = TradeProposal(
@@ -326,7 +332,7 @@ class PaperBroker:
                     else float(reference_price)
                 ),
                 timestamp=evaluated_at,
-                stop_loss_price=order.stop_price,
+                stop_loss_price=order.stop_loss_price,
                 reduce_quantity=None,
             )
             decision = self.risk_manager.evaluate(proposal, account)
@@ -415,11 +421,15 @@ class PaperBroker:
             raise ValueError("sell fill quantity exceeds the open paper position")
         if order.side == "BUY" and self.risk_manager is not None:
             # Limits, prices and the kill switch may have changed since approval.
+            held_quantity = self.positions.get(order.symbol, 0.0)
             blocked_reason = self.risk_manager.evaluate_buy_fill(
                 symbol=order.symbol,
+                fill_quantity=fill_quantity,
                 fill_cost=notional + fee,
-                held_value=self.positions.get(order.symbol, 0.0)
-                * self.last_prices.get(order.symbol, 0.0),
+                held_quantity=held_quantity,
+                held_value=held_quantity * self.last_prices.get(order.symbol, 0.0),
+                held_cost=self.position_cost_basis.get(order.symbol, 0.0),
+                stop_loss_price=order.stop_loss_price,
                 account=self.risk_account(as_of=executed_at),
             )
             if blocked_reason is not None:

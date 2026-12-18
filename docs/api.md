@@ -138,7 +138,7 @@ Feature arrays must have equal lengths and labels must be binary. Labels are cal
 | `GET` | `/api/paper-trading/orders` | List paper orders. | Key when enabled |
 | `GET` | `/api/paper-trading/executions` | Recent fill-level execution ledger. Query: `limit` (1–500, default 100). | Key when enabled |
 
-For order creation, send `symbol`, `side` (`BUY`/`SELL`), `quantity`, `order_type` (`MARKET`/`LIMIT`/`STOP`), and the corresponding optional `limit_price`, `stop_price`, and `oco_group` values. `Idempotency-Key` can be sent on order creation and fill requests to make supported retries safe. New buys are blocked unless `ENABLE_TRADING=true` and risk checks approve them. Sells can only reduce an existing long position.
+For order creation, send `symbol`, `side` (`BUY`/`SELL`), `quantity`, `order_type` (`MARKET`/`LIMIT`/`STOP`), and the corresponding optional `limit_price`, `stop_price` (the trigger of a `STOP` order only), `stop_loss_price` (a buy's planned exit, required for risk sizing), `oco_group`, and `reduce_only` values. `Idempotency-Key` can be sent on order creation and fill requests to make supported retries safe. New buys are blocked unless `ENABLE_TRADING=true` and risk checks approve them. Sells can only reduce an existing long position.
 
 Example explicit fill request:
 

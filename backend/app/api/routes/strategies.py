@@ -121,7 +121,7 @@ async def run_strategy(
     order: Order | None = None
 
     if signal.action in {"BUY", "SELL"}:
-        stop_price = (
+        stop_loss_price = (
             entry_price * (1 - payload.stop_loss_fraction) if signal.action == "BUY" else None
         )
         proposal = TradeProposal(
@@ -129,7 +129,7 @@ async def run_strategy(
             side=signal.action,
             entry_price=entry_price,
             timestamp=created_at,
-            stop_loss_price=stop_price,
+            stop_loss_price=stop_loss_price,
         )
         risk_decision = risk_manager.evaluate(proposal, broker.risk_account())
         approved = risk_decision.approved
@@ -141,7 +141,7 @@ async def run_strategy(
                 side=signal.action,
                 quantity=quantity,
                 order_type="MARKET",
-                stop_price=stop_price,
+                stop_loss_price=stop_loss_price,
                 reduce_only=signal.action == "SELL",
             )
             broker.submit_order(
@@ -185,7 +185,7 @@ async def run_strategy(
             "status": order.status.value,
             "side": order.side,
             "quantity": order.quantity,
-            "stop_price": order.stop_price,
+            "stop_loss_price": order.stop_loss_price,
         },
         "execution_note": (
             "Order is staged unfilled; paper fills remain a separate explicit action."

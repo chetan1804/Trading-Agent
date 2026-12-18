@@ -104,7 +104,10 @@ class PaperTradeRequest(BaseModel):
     quantity: float = Field(..., gt=0, allow_inf_nan=False)
     order_type: str = Field(default="MARKET", pattern="^(MARKET|LIMIT|STOP)$")
     limit_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Trigger price; only for STOP orders.
     stop_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Planned exit for a buy, used for risk sizing.
+    stop_loss_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     oco_group: str | None = Field(default=None, min_length=1, max_length=64)
     reduce_only: bool = False
 
@@ -147,6 +150,7 @@ def _serialize_order(order: Order) -> dict[str, object]:
         "avg_fill_price": order.avg_fill_price,
         "limit_price": order.limit_price,
         "stop_price": order.stop_price,
+        "stop_loss_price": order.stop_loss_price,
         "oco_group": order.oco_group,
         "reduce_only": order.reduce_only,
         "rejection_reason": order.rejection_reason,
@@ -219,6 +223,7 @@ async def _create_paper_trade(
             order_type=payload.order_type,
             limit_price=payload.limit_price,
             stop_price=payload.stop_price,
+            stop_loss_price=payload.stop_loss_price,
             oco_group=payload.oco_group,
             reduce_only=payload.reduce_only,
             idempotency_key=idempotency_key,

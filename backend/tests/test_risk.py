@@ -196,6 +196,7 @@ def test_buy_fill_is_rechecked_against_current_limits() -> None:
     def check(fill_cost: float = 10_000, held_value: float = 0, **overrides: object) -> str | None:
         return manager.evaluate_buy_fill(
             symbol="DEMO",
+            fill_quantity=100,
             fill_cost=fill_cost,
             held_value=held_value,
             account=_account(**overrides),
@@ -219,3 +220,26 @@ def test_buy_fill_is_rechecked_against_current_limits() -> None:
 
     manager.set_enabled(False)
     assert check() == "trading kill switch is disabled"
+
+
+def test_buy_fill_is_rechecked_against_the_stop_loss_risk() -> None:
+    manager = RiskManager(enabled=True)
+
+    def check(stop_loss_price: float, **held: float) -> str | None:
+        return manager.evaluate_buy_fill(
+            symbol="DEMO",
+            fill_quantity=50,
+            fill_cost=5_000,  # 100 per share
+            stop_loss_price=stop_loss_price,
+            account=_account(),
+            **held,
+        )
+
+    # The risk budget is 1% of 100,000 equity: 1,000.
+    assert check(80) is None
+    assert check(79.99) == "fill would exceed the maximum risk per trade"
+    # Earlier partial fills of 50 shares count towards the same position's risk.
+    partly_filled = {"held_quantity": 50, "held_value": 5_000, "held_cost": 5_000}
+    assert check(90, **partly_filled) is None
+    assert check(89.99, **partly_filled) == "fill would exceed the maximum risk per trade"
+    assert check(100) == "fill price is at or below the stop-loss price"

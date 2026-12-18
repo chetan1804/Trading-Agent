@@ -193,22 +193,38 @@ class RiskManager:
         self,
         *,
         symbol: str,
+        fill_quantity: float,
         fill_cost: float,
-        held_value: float,
         account: AccountRiskState,
+        held_quantity: float = 0.0,
+        held_value: float = 0.0,
+        held_cost: float = 0.0,
+        stop_loss_price: float | None = None,
     ) -> str | None:
         """Re-check an approved buy when it fills; return why it is blocked, if it is.
 
-        `fill_cost` is the cash this fill takes, including slippage and fees, and
-        `held_value` is the market value already held in the symbol, such as from
-        earlier partial fills. Cooldown and open-position-count checks are not repeated: they
-        apply to the decision to trade, which was approved when the order was placed.
+        `fill_cost` is the cash this fill takes, including slippage and fees. The
+        `held_*` values describe what is already held in the symbol, such as from
+        earlier partial fills: its quantity, market value and cost including fees.
+        Cooldown and open-position-count checks are not repeated: they apply to the
+        decision to trade, which was approved when the order was placed.
         """
         if not self.enabled:
             return "trading kill switch is disabled"
-        values = (fill_cost, held_value, account.equity, account.available_cash, account.daily_pnl)
+        values = (
+            fill_quantity,
+            fill_cost,
+            held_quantity,
+            held_value,
+            held_cost,
+            account.equity,
+            account.available_cash,
+            account.daily_pnl,
+        )
         if not all(math.isfinite(value) for value in values):
             return "fill and account risk values must be finite"
+        if fill_quantity <= 0:
+            return "fill quantity must be positive"
         if account.equity <= 0:
             return "equity must be positive"
         if account.daily_pnl <= -account.equity * self.limits.max_daily_loss_fraction:
@@ -229,6 +245,14 @@ class RiskManager:
         max_exposure = account.equity * self.limits.max_portfolio_exposure_fraction
         if _exceeds(account.current_exposure + reserved + fill_cost, max_exposure):
             return "fill would exceed the maximum portfolio exposure"
+
+        if stop_loss_price is not None:
+            if fill_cost / fill_quantity <= stop_loss_price:
+                return "fill price is at or below the stop-loss price"
+            # The loss if the whole position is sold at its stop-loss.
+            risk = held_cost + fill_cost - (held_quantity + fill_quantity) * stop_loss_price
+            if _exceeds(risk, account.equity * self.limits.risk_per_trade):
+                return "fill would exceed the maximum risk per trade"
         return None
 
     def _buy_block_reason(

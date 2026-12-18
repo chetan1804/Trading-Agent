@@ -46,6 +46,7 @@ class Order:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     order_type: OrderType = "MARKET"
     limit_price: float | None = None
+    # Trigger price of a STOP order. A buy's protective exit is `stop_loss_price`.
     stop_price: float | None = None
     status: OrderStatus = OrderStatus.NEW
     filled_quantity: float = 0.0
@@ -57,6 +58,8 @@ class Order:
     reduce_only: bool = False
     # Market price used for risk approval; reserves capital until the order is filled.
     reference_price: float | None = None
+    # Planned exit for a buy, used for risk sizing; it is not an order trigger.
+    stop_loss_price: float | None = None
 
     def __post_init__(self) -> None:
         if not self.symbol or not self.symbol.strip():
@@ -69,6 +72,19 @@ class Order:
             raise ValueError("limit price must be positive")
         if self.stop_price is not None and self.stop_price <= 0:
             raise ValueError("stop price must be positive")
+        if self.stop_price is not None and self.order_type != "STOP":
+            raise ValueError(
+                "stop_price is the trigger of a STOP order; "
+                "use stop_loss_price for a buy's stop-loss"
+            )
+        if self.stop_loss_price is not None:
+            if self.side != "BUY":
+                raise ValueError("stop_loss_price applies to buy orders only")
+            if self.stop_loss_price <= 0:
+                raise ValueError("stop-loss price must be positive")
+            planned_entry = self.stop_price if self.order_type == "STOP" else self.limit_price
+            if planned_entry is not None and self.stop_loss_price >= planned_entry:
+                raise ValueError("stop-loss price must be below the entry price")
         if self.order_type == "LIMIT" and self.limit_price is None:
             raise ValueError("limit orders require a limit price")
         if self.order_type == "STOP" and self.stop_price is None:

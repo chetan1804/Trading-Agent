@@ -364,7 +364,7 @@ def test_paper_trading_order_api_endpoints_work() -> None:
                 "side": "BUY",
                 "quantity": 5,
                 "limit_price": 100.0,
-                "stop_price": 95.0,
+                "stop_loss_price": 95.0,
             },
         )
         assert create_response.status_code == 200
@@ -372,6 +372,22 @@ def test_paper_trading_order_api_endpoints_work() -> None:
         assert payload["symbol"] == "DEMO"
         assert payload["status"] in {"NEW", "OPEN"}
         assert payload["quantity"] == 5
+        assert payload["stop_loss_price"] == 95.0
+        assert payload["stop_price"] is None
+
+        # stop_price is now only a STOP order's trigger, not a buy's stop-loss.
+        old_shape = client.post(
+            "/api/paper-trading/orders",
+            json={
+                "symbol": "OTHER",
+                "side": "BUY",
+                "quantity": 5,
+                "limit_price": 100.0,
+                "stop_price": 95.0,
+            },
+        )
+        assert old_shape.status_code == 409
+        assert "use stop_loss_price" in old_shape.json()["detail"]
 
         list_response = client.get("/api/paper-trading/orders")
         assert list_response.status_code == 200
@@ -504,7 +520,7 @@ def test_paper_fill_api_saves_order_cancelled_by_fill_risk_check(monkeypatch) ->
     with TestClient(app) as client:
         broker = app.state.paper_broker
         broker.risk_manager.set_enabled(True)
-        order = broker.create_order(symbol="DEMO", side="BUY", quantity=10, stop_price=95)
+        order = broker.create_order(symbol="DEMO", side="BUY", quantity=10, stop_loss_price=95)
         broker.submit_order(order, market_price=100)
         assert order.status is OrderStatus.OPEN
         broker.risk_manager.set_enabled(False)
