@@ -49,6 +49,8 @@ class PaperBroker:
         self.peak_equity = self.initial_cash
         self.last_trade_at_by_symbol: dict[str, datetime] = {}
         self.last_market_timestamp_by_symbol: dict[str, datetime] = {}
+        # Other orders created or changed by fills, waiting to be saved.
+        self._related_order_changes: dict[str, Order] = {}
 
     @property
     def equity(self) -> float:
@@ -285,7 +287,9 @@ class PaperBroker:
             if existing.id != order.id and existing.symbol == order.symbol and existing.is_active
         ]
         duplicate_active_order = any(
-            order.oco_group is None or existing.oco_group != order.oco_group
+            (order.oco_group is None or existing.oco_group != order.oco_group)
+            # A protective stop must not stop the position from being exited by hand.
+            and not (order.is_sell and existing.parent_order_id is not None)
             for existing in active_orders
         )
         if duplicate_active_order:
@@ -461,6 +465,11 @@ class PaperBroker:
                 self.positions[order.symbol] = next_position
                 self.position_cost_basis[order.symbol] = avg_cost * next_position
 
+        if order.side == "BUY" and order.stop_loss_price is not None:
+            self._protect_buy_fill(order, fill_quantity, executed_at)
+        elif order.side == "SELL":
+            self._limit_sells_to_position(order.symbol, filled_order_id=order.id)
+
         self.last_prices[order.symbol] = adjusted_price
         self.peak_equity = max(self.peak_equity, self.equity)
         self.last_trade_at_by_symbol[order.symbol] = executed_at
@@ -481,6 +490,61 @@ class PaperBroker:
             )
         )
         return order
+
+    def take_related_order_changes(self) -> list[Order]:
+        """Return, and forget, the orders that fills created or changed as a side effect.
+
+        These are protective stops created or enlarged by buy fills, and sell
+        orders reduced or cancelled because a sell fill shrank the position.
+        """
+        changes = list(self._related_order_changes.values())
+        self._related_order_changes.clear()
+        return changes
+
+    def _protect_buy_fill(self, order: Order, fill_quantity: float, timestamp: datetime) -> None:
+        """Keep a reduce-only STOP sell at the buy's stop-loss for its filled quantity."""
+        stop = next(
+            (
+                existing
+                for existing in self.orders.values()
+                if existing.parent_order_id == order.id and existing.is_active
+            ),
+            None,
+        )
+        if stop is None:
+            stop = Order(
+                symbol=order.symbol,
+                side="SELL",
+                quantity=fill_quantity,
+                created_at=timestamp,
+                order_type="STOP",
+                stop_price=order.stop_loss_price,
+                reduce_only=True,
+                parent_order_id=order.id,
+            )
+            self.orders[stop.id] = stop
+            stop.submit()
+        else:
+            stop.quantity += fill_quantity
+        self._related_order_changes[stop.id] = stop
+
+    def _limit_sells_to_position(self, symbol: str, *, filled_order_id: str) -> None:
+        """Shrink or cancel other sells for `symbol` that now exceed the held position."""
+        held = max(self.positions.get(symbol, 0.0), 0.0)
+        for other in self.orders.values():
+            if (
+                other.id == filled_order_id
+                or other.symbol != symbol
+                or not other.is_sell
+                or not other.is_active
+                or other.remaining_quantity <= held
+            ):
+                continue
+            if held <= 0:
+                other.cancel(reason="position closed by another sell")
+            else:
+                other.quantity = other.filled_quantity + held
+            self._related_order_changes[other.id] = other
 
     def process_market_bar(
         self,
@@ -545,6 +609,7 @@ class PaperBroker:
                 elif order.side == "SELL" and high >= order.limit_price:
                     reference_price = max(open_price, order.limit_price)
             if reference_price is not None:
+                changed_before = set(self._related_order_changes)
                 try:
                     self.fill_order(
                         order.id,
@@ -555,6 +620,12 @@ class PaperBroker:
                     cancelled.append(order)
                     continue
                 triggered.append(order)
+                # Sells the fill cancelled because the position closed.
+                cancelled.extend(
+                    changed
+                    for changed_id, changed in self._related_order_changes.items()
+                    if changed_id not in changed_before and changed.is_cancelled
+                )
                 if order.oco_group is not None:
                     triggered_groups.add(order.oco_group)
                     for sibling in active_orders:

@@ -27,7 +27,7 @@ async def _save_order(request: Request, order: Order) -> None:
 
 async def _save_fill_state(
     request: Request,
-    order: Order,
+    orders: list[Order],
     executions: list[Execution],
     broker: PaperBroker,
     new_executions: list[Execution],
@@ -36,7 +36,9 @@ async def _save_fill_state(
     if session_factory is None:
         raise HTTPException(status_code=503, detail="paper trading storage is unavailable")
     async with session_factory() as session:
-        await PaperOrderRepository(session).save(order, commit=False)
+        order_repository = PaperOrderRepository(session)
+        for order in orders:
+            await order_repository.save(order, commit=False)
         execution_repository = PaperExecutionRepository(session)
         for execution in executions:
             await execution_repository.save(execution, commit=False)
@@ -153,6 +155,7 @@ def _serialize_order(order: Order) -> dict[str, object]:
         "stop_loss_price": order.stop_loss_price,
         "oco_group": order.oco_group,
         "reduce_only": order.reduce_only,
+        "parent_order_id": order.parent_order_id,
         "rejection_reason": order.rejection_reason,
         "idempotency_key": order.idempotency_key,
         "created_at": order.created_at.isoformat(),
@@ -293,7 +296,8 @@ async def fill_paper_trade(
     new_executions = [
         execution for execution in executions if execution.id not in previous_execution_ids
     ]
-    await _save_fill_state(request, order, executions, broker, new_executions)
+    related_orders = broker.take_related_order_changes()
+    await _save_fill_state(request, [order, *related_orders], executions, broker, new_executions)
     portfolio = PortfolioManager.from_broker(broker).snapshot()
     execution = (
         broker.execution_by_idempotency_key(idempotency_key)
@@ -305,6 +309,8 @@ async def fill_paper_trade(
     return {
         "order": _serialize_order(order),
         "execution": _serialize_execution(execution) if execution is not None else None,
+        # Protective stops created or enlarged, and sells reduced or cancelled.
+        "related_orders": [_serialize_order(related) for related in related_orders],
         "portfolio": portfolio,
     }
 
@@ -341,7 +347,13 @@ async def _process_paper_market_update(
         )
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    changed_orders = [*match.triggered_orders, *match.cancelled_orders]
+    related_orders = broker.take_related_order_changes()
+    changed_orders = list(
+        {
+            order.id: order
+            for order in [*match.triggered_orders, *match.cancelled_orders, *related_orders]
+        }.values()
+    )
     executions = broker.executions_for_orders({order.id for order in match.triggered_orders})
     await _save_market_update(
         request,
@@ -359,6 +371,7 @@ async def _process_paper_market_update(
         "cancelled_count": len(match.cancelled_orders),
         "orders": [_serialize_order(order) for order in match.triggered_orders],
         "cancelled_orders": [_serialize_order(order) for order in match.cancelled_orders],
+        "related_orders": [_serialize_order(order) for order in related_orders],
         "executions": [_serialize_execution(execution) for execution in executions],
         "portfolio": portfolio,
     }

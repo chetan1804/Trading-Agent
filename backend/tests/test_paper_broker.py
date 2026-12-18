@@ -565,3 +565,108 @@ def test_buy_fill_after_a_gap_up_is_blocked_when_stop_loss_risk_is_too_high() ->
 
     assert order.status is OrderStatus.CANCELLED
     assert broker.positions == {}
+
+
+def _protective_stop(broker: PaperBroker, entry: Order) -> Order:
+    (stop,) = [order for order in broker.orders.values() if order.parent_order_id == entry.id]
+    return stop
+
+
+def test_buy_fill_creates_a_protective_stop_that_grows_with_partial_fills() -> None:
+    broker = _risk_broker()
+    entry = _submit_pending_buy(broker, "DEMO")
+
+    broker.fill_order(entry.id, price=100, quantity=40, timestamp=NOW)
+    stop = _protective_stop(broker, entry)
+    assert (stop.side, stop.order_type, stop.stop_price) == ("SELL", "STOP", 95)
+    assert stop.reduce_only
+    assert stop.status is OrderStatus.OPEN
+    assert stop.quantity == pytest.approx(40)
+    assert broker.take_related_order_changes() == [stop]
+
+    broker.fill_order(entry.id, price=100, timestamp=NOW)
+    assert _protective_stop(broker, entry) is stop
+    assert stop.quantity == pytest.approx(100)
+    assert broker.take_related_order_changes() == [stop]
+    assert broker.take_related_order_changes() == []
+
+
+def test_buy_without_a_stop_loss_gets_no_protective_stop() -> None:
+    broker = PaperBroker(initial_cash=10_000)
+    entry = broker.create_order(symbol="DEMO", side="BUY", quantity=10)
+    broker.submit_order(entry, market_price=100)
+
+    broker.fill_order(entry.id, price=100)
+
+    assert broker.take_related_order_changes() == []
+    assert [order.id for order in broker.orders.values()] == [entry.id]
+
+
+def test_protective_stop_closes_the_position_when_the_price_falls() -> None:
+    broker = _risk_broker()
+    entry = _submit_pending_buy(broker, "DEMO")
+    broker.fill_order(entry.id, price=100, timestamp=NOW)
+    stop = _protective_stop(broker, entry)
+
+    match = broker.process_market_bar(
+        symbol="DEMO",
+        open_price=97,
+        high=98,
+        low=94,
+        close=96,
+        timestamp=NOW + timedelta(minutes=1),
+    )
+
+    assert match.triggered_orders == [stop]
+    assert stop.avg_fill_price == pytest.approx(95)
+    assert broker.positions == {}
+
+
+def test_manual_exit_is_allowed_and_keeps_the_protective_stop_in_step() -> None:
+    broker = _risk_broker()
+    entry = _submit_pending_buy(broker, "DEMO")
+    broker.fill_order(entry.id, price=100, timestamp=NOW)
+    stop = _protective_stop(broker, entry)
+    broker.take_related_order_changes()
+
+    partial_exit = broker.create_order(symbol="DEMO", side="SELL", quantity=30)
+    broker.submit_order(partial_exit, market_price=100, timestamp=NOW)
+    assert partial_exit.status is OrderStatus.OPEN
+    broker.fill_order(partial_exit.id, price=100, timestamp=NOW)
+    assert stop.quantity == pytest.approx(70)
+    assert broker.take_related_order_changes() == [stop]
+
+    final_exit = broker.create_order(symbol="DEMO", side="SELL", quantity=70)
+    broker.submit_order(final_exit, market_price=100, timestamp=NOW)
+    broker.fill_order(final_exit.id, price=100, timestamp=NOW)
+    assert stop.status is OrderStatus.CANCELLED
+    assert stop.rejection_reason == "position closed by another sell"
+    assert broker.take_related_order_changes() == [stop]
+
+
+def test_protective_stop_from_a_market_bar_fill_waits_for_the_next_bar() -> None:
+    broker = _risk_broker()
+    entry = broker.create_order(
+        symbol="DEMO",
+        side="BUY",
+        quantity=100,
+        order_type="LIMIT",
+        limit_price=100,
+        stop_loss_price=95,
+    )
+    broker.submit_order(entry, market_price=100, timestamp=NOW)
+
+    # The bar reaches both prices, but the order of the two within it is unknown.
+    match = broker.process_market_bar(
+        symbol="DEMO",
+        open_price=101,
+        high=101,
+        low=94,
+        close=96,
+        timestamp=NOW + timedelta(minutes=1),
+    )
+
+    assert match.triggered_orders == [entry]
+    stop = _protective_stop(broker, entry)
+    assert stop.status is OrderStatus.OPEN
+    assert broker.positions == {"DEMO": pytest.approx(100)}

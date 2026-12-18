@@ -533,6 +533,32 @@ def test_paper_fill_api_saves_order_cancelled_by_fill_risk_check(monkeypatch) ->
         assert broker.positions == {}
 
 
+def test_paper_fill_api_saves_and_returns_the_protective_stop(monkeypatch) -> None:
+    from app.api.routes import paper_trading
+
+    saved_orders = []
+
+    async def record_fill(request, orders, executions, broker, new_executions) -> None:
+        saved_orders.extend(orders)
+
+    monkeypatch.setattr(paper_trading, "_save_fill_state", record_fill)
+    app = create_app(Settings(app_env="test", enable_trading=False))
+    with TestClient(app) as client:
+        broker = app.state.paper_broker
+        broker.risk_manager.set_enabled(True)
+        entry = broker.create_order(symbol="DEMO", side="BUY", quantity=10, stop_loss_price=95)
+        broker.submit_order(entry, market_price=100)
+
+        response = client.post(f"/api/paper-trading/orders/{entry.id}/fill", json={"price": 100})
+
+        assert response.status_code == 200, response.text
+        (stop,) = response.json()["related_orders"]
+        assert stop["parent_order_id"] == entry.id
+        assert (stop["side"], stop["order_type"], stop["stop_price"]) == ("SELL", "STOP", 95)
+        assert stop["quantity"] == 10
+        assert [order.id for order in saved_orders] == [entry.id, stop["id"]]
+
+
 def test_ai_sentiment_api_endpoint_works() -> None:
     app = create_app(Settings(enable_trading=False))
     with TestClient(app) as client:

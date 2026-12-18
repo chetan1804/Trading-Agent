@@ -60,6 +60,8 @@ class Order:
     reference_price: float | None = None
     # Planned exit for a buy, used for risk sizing; it is not an order trigger.
     stop_loss_price: float | None = None
+    # Set on the protective stop the broker creates when this buy order fills.
+    parent_order_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.symbol or not self.symbol.strip():
