@@ -670,3 +670,33 @@ def test_protective_stop_from_a_market_bar_fill_waits_for_the_next_bar() -> None
     stop = _protective_stop(broker, entry)
     assert stop.status is OrderStatus.OPEN
     assert broker.positions == {"DEMO": pytest.approx(100)}
+
+
+def test_rollback_restores_the_broker_to_its_checkpoint() -> None:
+    broker = _risk_broker()
+    entry = _submit_pending_buy(broker, "DEMO")
+    checkpoint = broker.checkpoint()
+
+    broker.fill_order(entry.id, price=100, quantity=40, timestamp=NOW)
+    later = _submit_pending_buy(broker, "OTHER")
+    broker.rollback(checkpoint)
+
+    # The same order object is restored in place, and orders created since are gone.
+    assert broker.orders == {entry.id: entry}
+    assert entry.status is OrderStatus.OPEN
+    assert entry.filled_quantity == 0
+    assert later.id not in broker.orders
+    assert broker.cash == pytest.approx(100_000)
+    assert broker.positions == {}
+    assert broker.position_cost_basis == {}
+    assert broker.executions == []
+    assert broker.last_trade_at_by_symbol == {}
+    assert broker.take_related_order_changes() == []
+    assert broker.pending_buy_cost_by_symbol == {"DEMO": pytest.approx(10_000)}
+    assert broker.risk_manager is not None
+
+    # The checkpoint stays usable after a rollback.
+    broker.fill_order(entry.id, price=100, timestamp=NOW)
+    broker.rollback(checkpoint)
+    assert entry.status is OrderStatus.OPEN
+    assert broker.positions == {}

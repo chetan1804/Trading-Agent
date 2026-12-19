@@ -9,8 +9,10 @@ from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
 from trading.portfolio.manager import PortfolioManager
 from trading.risk.manager import TradeProposal
+from trading.strategies.base import TradingSignal
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 
+from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_broker_transaction
 from app.core.security import require_api_key
 from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.strategy_decisions import StrategyDecisionRepository
@@ -105,13 +107,28 @@ async def run_strategy(
     decision_id = sha256(
         f"{strategy.strategy_id}:{symbol}:{signal.timestamp.isoformat()}".encode()
     ).hexdigest()
+    # Hold the order lock from the duplicate-decision check until the decision is
+    # saved, so two runs for the same signal cannot both stage an order.
+    async with paper_broker_transaction(request) as transaction:
+        return await _stage_strategy_decision(
+            request, payload, symbol, signal, entry_price, decision_id, transaction
+        )
+
+
+async def _stage_strategy_decision(
+    request: Request,
+    payload: StrategyRunRequest,
+    symbol: str,
+    signal: TradingSignal,
+    entry_price: float,
+    decision_id: str,
+    transaction: PaperBrokerTransaction,
+) -> dict[str, object]:
     existing = await _get_decision(request, decision_id)
     if existing is not None:
         return existing
 
-    broker = getattr(request.app.state, "paper_broker", None)
-    if broker is None:
-        raise HTTPException(status_code=500, detail="paper broker is not initialized")
+    broker = transaction.broker
     risk_manager = getattr(request.app.state, "risk_manager", None)
     created_at = datetime.now(UTC)
     approved = False
@@ -163,6 +180,8 @@ async def run_strategy(
                 ):
                     async with session_factory() as session:
                         await PaperOrderRepository(session).save(order)
+                # The order is staged; keep it even if saving the decision fails.
+                transaction.commit()
 
     result: dict[str, object] = {
         "id": decision_id,
@@ -193,6 +212,7 @@ async def run_strategy(
         "portfolio": PortfolioManager.from_broker(broker).snapshot(),
     }
     await _persist_decision(request, result)
+    transaction.commit()
     return result
 
 

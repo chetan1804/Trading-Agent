@@ -8,6 +8,7 @@ from trading.broker.order import Execution, Order
 from trading.broker.paper_broker import FillBlockedByRisk, PaperBroker
 from trading.portfolio.manager import PortfolioManager
 
+from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_broker_transaction
 from app.core.security import require_api_key
 from app.repositories.paper_equity import PaperEquityRepository
 from app.repositories.paper_executions import PaperExecutionRepository
@@ -186,21 +187,17 @@ async def create_paper_trade(
     ),
     _auth: None = Depends(require_api_key),
 ) -> dict[str, object]:
-    lock = getattr(request.app.state, "paper_order_lock", None)
-    if lock is None:
-        return await _create_paper_trade(request, payload, idempotency_key)
-    async with lock:
-        return await _create_paper_trade(request, payload, idempotency_key)
+    async with paper_broker_transaction(request) as transaction:
+        return await _create_paper_trade(request, payload, idempotency_key, transaction)
 
 
 async def _create_paper_trade(
     request: Request,
     payload: PaperTradeRequest,
     idempotency_key: str | None,
+    transaction: PaperBrokerTransaction,
 ) -> dict[str, object]:
-    broker = getattr(request.app.state, "paper_broker", None)
-    if broker is None:
-        raise HTTPException(status_code=500, detail="paper broker is not initialized")
+    broker = transaction.broker
     if payload.reduce_only and payload.side != "SELL":
         raise HTTPException(status_code=422, detail="reduce_only orders must use side SELL")
 
@@ -235,6 +232,7 @@ async def _create_paper_trade(
         raise HTTPException(status_code=409, detail=str(error)) from error
     if order.status.value != "NEW":
         await _save_order(request, order)
+        transaction.commit()
         return _serialize_order(order)
     broker.submit_order(
         order,
@@ -242,6 +240,7 @@ async def _create_paper_trade(
         timestamp=datetime.now(UTC),
     )
     await _save_order(request, order)
+    transaction.commit()
 
     return _serialize_order(order)
 
@@ -250,16 +249,15 @@ async def _create_paper_trade(
 async def cancel_paper_trade(
     request: Request, order_id: str, _auth: None = Depends(require_api_key)
 ) -> dict[str, object]:
-    broker = getattr(request.app.state, "paper_broker", None)
-    if broker is None:
-        raise HTTPException(status_code=500, detail="paper broker is not initialized")
-    try:
-        order = broker.cancel_order(order_id)
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="paper order not found") from error
-    except ValueError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-    await _save_order(request, order)
+    async with paper_broker_transaction(request) as transaction:
+        try:
+            order = transaction.broker.cancel_order(order_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="paper order not found") from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        await _save_order(request, order)
+        transaction.commit()
     return _serialize_order(order)
 
 
@@ -273,9 +271,18 @@ async def fill_paper_trade(
     ),
     _auth: None = Depends(require_api_key),
 ) -> dict[str, object]:
-    broker = getattr(request.app.state, "paper_broker", None)
-    if broker is None:
-        raise HTTPException(status_code=500, detail="paper broker is not initialized")
+    async with paper_broker_transaction(request) as transaction:
+        return await _fill_paper_trade(request, order_id, payload, idempotency_key, transaction)
+
+
+async def _fill_paper_trade(
+    request: Request,
+    order_id: str,
+    payload: PaperFillRequest,
+    idempotency_key: str | None,
+    transaction: PaperBrokerTransaction,
+) -> dict[str, object]:
+    broker = transaction.broker
     previous_execution_ids = {execution.id for execution in broker.executions}
     try:
         order = broker.fill_order(
@@ -289,6 +296,7 @@ async def fill_paper_trade(
     except FillBlockedByRisk as error:
         # The broker cancelled the order; keep the database in step before reporting.
         await _save_order(request, error.order)
+        transaction.commit()
         raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -298,6 +306,7 @@ async def fill_paper_trade(
     ]
     related_orders = broker.take_related_order_changes()
     await _save_fill_state(request, [order, *related_orders], executions, broker, new_executions)
+    transaction.commit()
     portfolio = PortfolioManager.from_broker(broker).snapshot()
     execution = (
         broker.execution_by_idempotency_key(idempotency_key)
@@ -321,21 +330,16 @@ async def process_paper_market_update(
     payload: PaperMarketBarRequest,
     _auth: None = Depends(require_api_key),
 ) -> dict[str, object]:
-    broker = getattr(request.app.state, "paper_broker", None)
-    if broker is None:
-        raise HTTPException(status_code=500, detail="paper broker is not initialized")
-    lock = getattr(request.app.state, "paper_order_lock", None)
-    if lock is None:
-        return await _process_paper_market_update(request, payload, broker)
-    async with lock:
-        return await _process_paper_market_update(request, payload, broker)
+    async with paper_broker_transaction(request) as transaction:
+        return await _process_paper_market_update(request, payload, transaction)
 
 
 async def _process_paper_market_update(
     request: Request,
     payload: PaperMarketBarRequest,
-    broker: PaperBroker,
+    transaction: PaperBrokerTransaction,
 ) -> dict[str, object]:
+    broker = transaction.broker
     try:
         match = broker.process_market_bar(
             symbol=payload.symbol,
@@ -363,6 +367,7 @@ async def _process_paper_market_update(
         symbol=payload.symbol,
         timestamp=payload.timestamp,
     )
+    transaction.commit()
     portfolio = PortfolioManager.from_broker(broker).snapshot()
     return {
         "symbol": payload.symbol.strip().upper(),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -18,6 +19,14 @@ class FillBlockedByRisk(ValueError):
     def __init__(self, order: Order) -> None:
         super().__init__(f"fill blocked by risk management: {order.rejection_reason}")
         self.order = order
+
+
+@dataclass(frozen=True)
+class BrokerCheckpoint:
+    """In-memory broker state saved by `PaperBroker.checkpoint`."""
+
+    attributes: dict[str, Any]
+    order_fields: dict[str, dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -490,6 +499,29 @@ class PaperBroker:
             )
         )
         return order
+
+    def checkpoint(self) -> BrokerCheckpoint:
+        """Save the broker's in-memory state so a failed request can be undone.
+
+        Containers are copied one level deep. That is enough because executions
+        are immutable and orders are restored field by field, so code holding an
+        order object still sees the restored values.
+        """
+        attributes = {
+            name: copy.copy(value)
+            for name, value in vars(self).items()
+            # The risk manager is shared application state, not broker state.
+            if name != "risk_manager"
+        }
+        order_fields = {order_id: dict(vars(order)) for order_id, order in self.orders.items()}
+        return BrokerCheckpoint(attributes, order_fields)
+
+    def rollback(self, checkpoint: BrokerCheckpoint) -> None:
+        """Return to the state saved by `checkpoint`, dropping orders created since."""
+        for name, value in checkpoint.attributes.items():
+            setattr(self, name, copy.copy(value))
+        for order_id, fields in checkpoint.order_fields.items():
+            vars(self.orders[order_id]).update(fields)
 
     def take_related_order_changes(self) -> list[Order]:
         """Return, and forget, the orders that fills created or changed as a side effect.
