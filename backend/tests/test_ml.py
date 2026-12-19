@@ -40,6 +40,8 @@ def test_ml_training_endpoint_returns_model_summary(monkeypatch) -> None:
     assert payload["metrics"]["accuracy"] >= 0.0
     assert payload["metrics"]["f1_score"] >= 0.0
     assert payload["feature_baseline"] == {"feature_a": 2.0, "feature_b": 11.0}
+    # The training window is the first three rows: sample standard deviation 1.
+    assert payload["feature_baseline_std"] == {"feature_a": 1.0, "feature_b": 1.0}
 
 
 def test_ml_probability_strategy_uses_threshold_and_next_bar_execution() -> None:

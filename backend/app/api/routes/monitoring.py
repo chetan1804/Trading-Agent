@@ -33,7 +33,7 @@ async def monitoring_overview(request: Request) -> dict[str, object]:
                 }
             else:
                 model, _ = active
-                baseline, records = await registry.monitoring_data(model.model_version)
+                means, stds, records = await registry.monitoring_data(model.model_version)
                 observations = [
                     {
                         "features": record.features,
@@ -44,7 +44,7 @@ async def monitoring_overview(request: Request) -> dict[str, object]:
                 ]
                 model_snapshot = {
                     "model_version": model.model_version,
-                    **ModelMonitor().evaluate_observations(baseline, observations),
+                    **ModelMonitor().evaluate_observations(means, observations, stds),
                 }
 
     alerts: list[str] = []

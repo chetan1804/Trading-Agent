@@ -29,6 +29,7 @@ class ModelRegistryRepository:
             "validation_metrics": summary["validation_metrics"],
             "split_rows": summary["split_rows"],
             "feature_baseline": summary["feature_baseline"],
+            "feature_baseline_std": summary.get("feature_baseline_std", {}),
             "artifact": artifact,
         }
         statement = insert(RegisteredModel).values(**values)
@@ -112,7 +113,8 @@ class ModelRegistryRepository:
 
     async def monitoring_data(
         self, model_version: str
-    ) -> tuple[dict[str, float], list[ModelPredictionRecord]]:
+    ) -> tuple[dict[str, float], dict[str, float], list[ModelPredictionRecord]]:
+        """Return the model's feature means and standard deviations, and recent predictions."""
         model = await self.get(model_version)
         result = await self.session.execute(
             select(ModelPredictionRecord)
@@ -120,7 +122,9 @@ class ModelRegistryRepository:
             .order_by(ModelPredictionRecord.predicted_at.desc())
             .limit(500)
         )
-        return (model.feature_baseline if model is not None else {}, list(result.scalars()))
+        if model is None:
+            return {}, {}, list(result.scalars())
+        return model.feature_baseline, model.feature_baseline_std, list(result.scalars())
 
     @staticmethod
     def _metadata(record: RegisteredModel) -> dict[str, Any]:
@@ -135,4 +139,5 @@ class ModelRegistryRepository:
             "validation_metrics": record.validation_metrics,
             "split_rows": record.split_rows,
             "feature_baseline": record.feature_baseline,
+            "feature_baseline_std": record.feature_baseline_std,
         }

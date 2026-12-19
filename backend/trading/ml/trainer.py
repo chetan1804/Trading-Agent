@@ -213,6 +213,11 @@ class SignalModelTrainer:
             "feature_baseline": {
                 name: float(np.mean(x_train[:, index])) for index, name in enumerate(feature_names)
             },
+            # Sample standard deviations; model monitoring measures drift in these units.
+            "feature_baseline_std": {
+                name: float(np.std(x_train[:, index], ddof=1)) if len(x_train) > 1 else 0.0
+                for index, name in enumerate(feature_names)
+            },
             "classes": classifier.classes_.tolist(),
         }
         return summary, pickle.dumps(model, protocol=pickle.HIGHEST_PROTOCOL)

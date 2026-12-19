@@ -172,6 +172,10 @@ class RegisteredModel(Base):
     validation_metrics: Mapped[dict[str, float]] = mapped_column(JSON, nullable=False)
     split_rows: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False)
     feature_baseline: Mapped[dict[str, float]] = mapped_column(JSON, nullable=False, default=dict)
+    # Empty for models registered before standard deviations were recorded.
+    feature_baseline_std: Mapped[dict[str, float]] = mapped_column(
+        JSON, nullable=False, default=dict, server_default="{}"
+    )
     artifact: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
