@@ -11,6 +11,7 @@ from trading.backtesting.metrics import (
     calculate_monthly_returns,
     calculate_performance_metrics,
     calculate_trade_distribution,
+    infer_periods_per_year,
 )
 from trading.backtesting.walk_forward import WalkForwardConfig, run_walk_forward
 from trading.data.synthetic import generate_synthetic_ohlcv
@@ -72,6 +73,8 @@ async def run_backtest(
 
     feature_frame = engineer_features(market_data)
     timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
+    # Use the whole history: the requested window can be shorter than a trading day.
+    periods_per_year = infer_periods_per_year(timestamps)
     if start_date:
         feature_frame = feature_frame.loc[timestamps >= pd.Timestamp(start_date, tz="UTC")]
         timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
@@ -141,16 +144,21 @@ async def run_backtest(
     buy_and_hold_result = engine.run(run_data, BuyAndHoldStrategy())
     result = engine.run(run_data, selected_strategy)
     metrics = calculate_performance_metrics(
-        result.equity_curve, result.trades, turnover_value=result.turnover
+        result.equity_curve,
+        result.trades,
+        periods_per_year=periods_per_year,
+        turnover_value=result.turnover,
     )
     moving_average_metrics = calculate_performance_metrics(
         moving_average_result.equity_curve,
         moving_average_result.trades,
+        periods_per_year=periods_per_year,
         turnover_value=moving_average_result.turnover,
     )
     buy_and_hold_metrics = calculate_performance_metrics(
         buy_and_hold_result.equity_curve,
         buy_and_hold_result.trades,
+        periods_per_year=periods_per_year,
         turnover_value=buy_and_hold_result.turnover,
     )
 

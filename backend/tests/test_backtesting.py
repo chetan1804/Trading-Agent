@@ -4,7 +4,10 @@ import pandas as pd
 import pytest
 from trading.backtesting.costs import TransactionCosts
 from trading.backtesting.engine import BacktestConfig, BacktestEngine
-from trading.backtesting.metrics import calculate_performance_metrics
+from trading.backtesting.metrics import calculate_performance_metrics, infer_periods_per_year
+from trading.backtesting.walk_forward import WalkForwardConfig, run_walk_forward
+from trading.data.synthetic import generate_synthetic_ohlcv
+from trading.strategies.buy_hold import BuyAndHoldStrategy
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 
 
@@ -162,3 +165,112 @@ def test_metrics_calculate_returns_drawdown_and_trade_statistics() -> None:
     assert metrics["win_rate"] == 0
     assert metrics["max_drawdown"] == pytest.approx(-0.125)
     assert metrics["exposure"] > 0
+
+
+def _session_bars(dates: pd.DatetimeIndex, start: str, count: int, freq: str, tz: str) -> pd.Series:
+    """Build intraday timestamps for a market that opens at `start` on each date."""
+    return pd.Series(
+        [
+            stamp
+            for date in dates
+            for stamp in pd.date_range(
+                f"{date.date()} {start}", periods=count, freq=freq, tz=tz
+            ).tz_convert("UTC")
+        ]
+    )
+
+
+WEEKDAYS = pd.bdate_range("2024-01-01", "2024-03-29")
+HOLIDAYS = pd.to_datetime(["2024-01-26", "2024-03-08", "2024-03-25"])
+# NSE held special Saturday sessions on these dates.
+SPECIAL_SATURDAYS = pd.to_datetime(["2024-01-20", "2024-03-02"])
+NSE_DATES = WEEKDAYS.difference(HOLIDAYS).union(SPECIAL_SATURDAYS)
+
+
+@pytest.mark.parametrize(
+    ("timestamps", "expected"),
+    [
+        pytest.param(pd.Series(NSE_DATES.tz_localize("UTC")), 252, id="daily"),
+        # Midnight IST is the previous day in UTC, so Monday looks like Sunday there.
+        pytest.param(pd.Series(NSE_DATES.tz_localize("Asia/Kolkata")), 252, id="daily-ist"),
+        pytest.param(
+            _session_bars(NSE_DATES, "09:15", 7, "1h", "Asia/Kolkata"), 7 * 252, id="nse-hourly"
+        ),
+        pytest.param(
+            _session_bars(NSE_DATES, "09:15", 25, "15min", "Asia/Kolkata"),
+            25 * 252,
+            id="nse-15-minute",
+        ),
+        # These sessions run past midnight in India.
+        pytest.param(
+            _session_bars(WEEKDAYS, "09:30", 7, "1h", "America/New_York"), 7 * 252, id="us-hourly"
+        ),
+        pytest.param(
+            pd.Series(pd.date_range("2024-01-01", periods=300, freq="1h", tz="UTC")),
+            24 * 365,
+            id="round-the-clock-hourly",
+        ),
+        pytest.param(
+            pd.Series(pd.date_range("2024-01-01", periods=90, freq="1h", tz="UTC")),
+            24 * 365,
+            id="round-the-clock-without-a-weekend",
+        ),
+        pytest.param(
+            pd.Series(pd.date_range("2024-01-01", periods=60, freq="D", tz="UTC")),
+            365,
+            id="daily-including-weekends",
+        ),
+        pytest.param(
+            pd.Series(pd.date_range("2024-01-05", periods=60, freq="7D", tz="UTC")),
+            365.25 / 7,
+            id="weekly",
+        ),
+        pytest.param(
+            _session_bars(WEEKDAYS[:1], "09:15", 4, "1h", "Asia/Kolkata"),
+            7 * 252,
+            id="part-of-one-nse-day",
+        ),
+        pytest.param(pd.Series([pd.Timestamp("2024-01-01", tz="UTC")]), 252, id="single-bar"),
+    ],
+)
+def test_periods_per_year_is_inferred_from_bar_timestamps(
+    timestamps: pd.Series, expected: float
+) -> None:
+    assert infer_periods_per_year(timestamps) == pytest.approx(expected)
+
+
+def test_sharpe_and_sortino_are_annualized_for_the_bar_size() -> None:
+    equity = [100.0 + index * 0.1 + (index % 3) for index in range(len(NSE_DATES) * 7)]
+
+    def metrics(timestamps: pd.Series) -> dict[str, float | int]:
+        values = equity[: len(timestamps)]
+        curve = pd.DataFrame({"timestamp": timestamps, "equity": values, "exposure": 0.0})
+        return calculate_performance_metrics(curve, pd.DataFrame())
+
+    hourly = _session_bars(NSE_DATES, "09:15", 7, "1h", "Asia/Kolkata")
+    inferred = metrics(hourly)
+    as_daily = calculate_performance_metrics(
+        pd.DataFrame({"timestamp": hourly, "equity": equity, "exposure": 0.0}),
+        pd.DataFrame(),
+        periods_per_year=252,
+    )
+
+    assert inferred["periods_per_year"] == 7 * 252
+    for ratio in ("sharpe_ratio", "sortino_ratio"):
+        assert as_daily[ratio] > 0
+        assert inferred[ratio] == pytest.approx(as_daily[ratio] * 7**0.5)
+    assert metrics(pd.Series(NSE_DATES.tz_localize("UTC")))["periods_per_year"] == 252
+
+
+def test_walk_forward_folds_shorter_than_a_day_use_the_full_history() -> None:
+    result = run_walk_forward(
+        generate_synthetic_ohlcv(periods=300),
+        lambda training, validation: BuyAndHoldStrategy(),
+        config=WalkForwardConfig(
+            training_window=100, validation_window=10, test_window=10, step_size=50
+        ),
+    )
+
+    for fold in result.folds:
+        assert fold.metrics["periods_per_year"] == 24 * 365
+        assert fold.comparison["buy_and_hold"]["periods_per_year"] == 24 * 365

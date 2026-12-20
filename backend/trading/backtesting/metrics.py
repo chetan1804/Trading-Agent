@@ -3,17 +3,69 @@ import math
 import numpy as np
 import pandas as pd
 
+TRADING_DAYS_PER_YEAR = 252.0
+CALENDAR_DAYS_PER_YEAR = 365.0
+NSE_SESSION = pd.Timedelta(hours=6, minutes=15)
+
+
+def infer_periods_per_year(timestamps: pd.Series) -> float:
+    """Estimate how many bars a year holds, to annualize per-bar returns.
+
+    Pass the longest available history: a window of a few bars cannot show how
+    many bars a trading day has or whether the market trades at weekends.
+    """
+    times = pd.DatetimeIndex(pd.to_datetime(timestamps, utc=True)).unique().sort_values()
+    if len(times) < 2:
+        return TRADING_DAYS_PER_YEAR
+    dates = times.tz_convert("Asia/Kolkata").tz_localize(None).normalize()
+    bars_by_date = pd.Series(1, index=dates).groupby(level=0).sum()
+    gaps = times.to_series().diff().dropna()
+
+    # The first and last dates may be cut off, so only the dates between count.
+    complete = bars_by_date.iloc[1:-1]
+    if len(complete):
+        bars_per_day = float(complete.median())
+    elif bars_by_date.max() > 1:
+        # No complete day: assume an NSE session, unless more bars were seen.
+        bars_per_day = float(max(math.ceil(NSE_SESSION / gaps.median()), bars_by_date.max()))
+    else:
+        bars_per_day = 1.0
+
+    if bars_per_day <= 1:
+        gap_days = gaps.median() / pd.Timedelta(days=1)
+        # Weekends and holidays put up to four days between daily bars.
+        if gap_days > 4:
+            return 365.25 / gap_days
+    round_the_clock = bars_per_day > 1 and bars_per_day * gaps.median() >= pd.Timedelta(hours=23)
+    trades_weekends = _trades_weekends(bars_by_date.index, default=round_the_clock)
+    return bars_per_day * (CALENDAR_DAYS_PER_YEAR if trades_weekends else TRADING_DAYS_PER_YEAR)
+
+
+def _trades_weekends(dates: pd.DatetimeIndex, *, default: bool) -> bool:
+    """Check for regular Saturday and Sunday bars, ignoring rare special sessions."""
+    calendar = pd.date_range(dates[0], dates[-1], freq="D")
+    for weekday in (5, 6):
+        expected = int((calendar.weekday == weekday).sum())
+        if expected == 0:
+            return default
+        if int((dates.weekday == weekday).sum()) < expected / 2:
+            return False
+    return True
+
 
 def calculate_performance_metrics(
     equity_curve: pd.DataFrame,
     trades: pd.DataFrame,
-    periods_per_year: float = 252.0,
+    periods_per_year: float | None = None,
     turnover_value: float = 0.0,
 ) -> dict[str, float | int]:
-    if periods_per_year <= 0:
-        raise ValueError("periods_per_year must be positive")
+    """Summarize a run; `periods_per_year` is inferred from its timestamps if omitted."""
     if equity_curve.empty:
         raise ValueError("equity_curve cannot be empty")
+    if periods_per_year is None:
+        periods_per_year = infer_periods_per_year(equity_curve["timestamp"])
+    if periods_per_year <= 0:
+        raise ValueError("periods_per_year must be positive")
     equity = pd.to_numeric(equity_curve["equity"], errors="raise")
     returns = equity.pct_change(fill_method=None).dropna()
     initial_equity = float(equity.iloc[0])
@@ -57,6 +109,7 @@ def calculate_performance_metrics(
         "cagr": cagr,
         "sharpe_ratio": sharpe,
         "sortino_ratio": sortino,
+        "periods_per_year": float(periods_per_year),
         "max_drawdown": max_drawdown,
         "calmar_ratio": calmar,
         "win_rate": float((trade_pnl > 0).mean()) if len(trade_pnl) else 0.0,

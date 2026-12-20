@@ -7,7 +7,7 @@ from datetime import datetime
 import pandas as pd
 
 from trading.backtesting.engine import BacktestConfig, BacktestEngine
-from trading.backtesting.metrics import calculate_performance_metrics
+from trading.backtesting.metrics import calculate_performance_metrics, infer_periods_per_year
 from trading.data.validation import validate_ohlcv
 from trading.strategies.base import Strategy
 from trading.strategies.buy_hold import BuyAndHoldStrategy
@@ -75,6 +75,8 @@ def run_walk_forward(
             f"at least {minimum_rows} rows are required for the first walk-forward fold"
         )
 
+    # Use the whole history: a single test window can be shorter than a trading day.
+    periods_per_year = infer_periods_per_year(frame["timestamp"])
     folds: list[WalkForwardFold] = []
     train_start = 0
     fold_number = 1
@@ -94,6 +96,7 @@ def run_walk_forward(
         metrics = calculate_performance_metrics(
             result.equity_curve,
             result.trades,
+            periods_per_year=periods_per_year,
             turnover_value=result.turnover,
         )
         comparison_results: dict[str, dict[str, float | int]] = {}
@@ -105,6 +108,7 @@ def run_walk_forward(
             comparison_results[comparator_id] = calculate_performance_metrics(
                 comparator_result.equity_curve,
                 comparator_result.trades,
+                periods_per_year=periods_per_year,
                 turnover_value=comparator_result.turnover,
             )
         folds.append(

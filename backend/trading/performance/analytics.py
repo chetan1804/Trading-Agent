@@ -6,7 +6,7 @@ from typing import Any
 import pandas as pd
 
 from trading.backtesting.engine import BacktestResult
-from trading.backtesting.metrics import calculate_performance_metrics
+from trading.backtesting.metrics import TRADING_DAYS_PER_YEAR, calculate_performance_metrics
 from trading.broker.paper_broker import PaperBroker
 
 
@@ -77,7 +77,9 @@ class PerformanceAnalytics:
             )
             metrics["history_observations"] = int(len(daily))
             if len(daily) >= 2:
-                historical_metrics = calculate_performance_metrics(daily, pd.DataFrame())
+                historical_metrics = calculate_performance_metrics(
+                    daily, pd.DataFrame(), periods_per_year=TRADING_DAYS_PER_YEAR
+                )
                 metrics["sharpe_ratio"] = historical_metrics["sharpe_ratio"]
                 metrics["max_drawdown"] = historical_metrics["max_drawdown"]
                 metrics["cagr"] = historical_metrics["cagr"]

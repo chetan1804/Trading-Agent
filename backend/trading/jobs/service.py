@@ -4,7 +4,7 @@ from typing import Any
 
 from trading.ai.research import MarketResearchAssistant
 from trading.backtesting.engine import BacktestConfig, BacktestEngine
-from trading.backtesting.metrics import calculate_performance_metrics
+from trading.backtesting.metrics import calculate_performance_metrics, infer_periods_per_year
 from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
@@ -31,6 +31,7 @@ def execute_job(payload: dict[str, Any]) -> dict[str, Any]:
         metrics = calculate_performance_metrics(
             result.equity_curve,
             result.trades,
+            periods_per_year=infer_periods_per_year(bars["timestamp"]),
             turnover_value=result.turnover,
         )
         return {
