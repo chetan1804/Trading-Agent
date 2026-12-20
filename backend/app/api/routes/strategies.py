@@ -12,6 +12,7 @@ from trading.risk.manager import TradeProposal
 from trading.strategies.base import TradingSignal
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 
+from app.core.cpu_work import run_cpu_bound
 from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_broker_transaction
 from app.core.security import require_api_key
 from app.repositories.paper_orders import PaperOrderRepository
@@ -51,20 +52,22 @@ async def generate_strategy_signals(
     limit: int = Query(default=20, ge=1, le=200),
 ) -> dict[str, object]:
     store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol.upper(), [])
-    if stored_bars:
-        market_data = pd.DataFrame(stored_bars)
-        market_data["symbol"] = symbol.upper()
-    else:
-        market_data = generate_synthetic_ohlcv(
-            symbol=symbol,
-            periods=max(limit, 50),
-            seed=7,
-        )
-    feature_frame = engineer_features(market_data)
+    stored_bars = list(store.get(symbol.upper(), []))
     strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
-    signals = strategy.generate_signals(feature_frame)
-    latest = signals[-limit:]
+
+    def calculate_signals() -> list[TradingSignal]:
+        if stored_bars:
+            market_data = pd.DataFrame(stored_bars)
+            market_data["symbol"] = symbol.upper()
+        else:
+            market_data = generate_synthetic_ohlcv(
+                symbol=symbol,
+                periods=max(limit, 50),
+                seed=7,
+            )
+        return strategy.generate_signals(engineer_features(market_data))
+
+    latest = (await run_cpu_bound(calculate_signals))[-limit:]
 
     return {
         "symbol": symbol.upper(),
@@ -93,17 +96,19 @@ async def run_strategy(
     if not symbol:
         raise HTTPException(status_code=422, detail="symbol cannot be blank")
     store = getattr(request.app.state, "market_data_store", {})
-    bars = store.get(symbol, [])
+    bars = list(store.get(symbol, []))
     if not bars:
         raise HTTPException(status_code=422, detail="ingest market data before running a strategy")
 
-    market_data = pd.DataFrame(bars)
-    market_data["symbol"] = symbol
-    features = engineer_features(market_data)
     strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
-    signals = strategy.generate_signals(features)
-    signal = signals[-1]
-    entry_price = float(market_data.sort_values("timestamp").iloc[-1]["close"])
+
+    def evaluate_latest_close() -> tuple[TradingSignal, float]:
+        market_data = pd.DataFrame(bars)
+        market_data["symbol"] = symbol
+        signals = strategy.generate_signals(engineer_features(market_data))
+        return signals[-1], float(market_data.sort_values("timestamp").iloc[-1]["close"])
+
+    signal, entry_price = await run_cpu_bound(evaluate_latest_close)
     decision_id = sha256(
         f"{strategy.strategy_id}:{symbol}:{signal.timestamp.isoformat()}".encode()
     ).hexdigest()

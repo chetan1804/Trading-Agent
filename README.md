@@ -119,6 +119,8 @@ Default costs are placeholders (10 bps commission, 5 bps slippage, 2 bps spread)
 
 Run chronological walk-forward evaluation with `GET /api/backtests/walk-forward`. The endpoint reports separate training, validation, and test ranges, per-test-fold metrics, and summary statistics for the selected strategy and its Moving Average and Buy & Hold comparisons. Summaries include mean and median fold return, profitable-fold rate, worst drawdown, and mean Sharpe ratio; fold returns are averaged independently and are not compounded. Every fold compares the selected strategy with Moving Average and Buy & Hold on the same held-out test bars and transaction cost assumptions. The ML path constructs the target as next-bar close direction, fits only on the training window (the final training label becomes observable by the first validation close), then evaluates on the later test window. Rows with unavailable warm-up features are excluded from fitting. This is a baseline comparison, not a guarantee of future performance.
 
+Backtests, model training, predictions, and strategy calculations run in a pool of four worker threads, so the API keeps answering other requests; further calculations wait for a free thread.
+
 Example ML walk-forward request:
 
 ```sh

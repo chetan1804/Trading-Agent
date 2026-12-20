@@ -234,16 +234,28 @@ class SignalModelTrainer:
         artifact: bytes, *, feature_names: list[str], features: dict[str, float]
     ) -> float:
         """Return the estimated probability for the positive (label 1) class."""
-        model = SignalModelTrainer._load_model(
-            artifact, feature_names=feature_names, features=features
-        )
+        if set(features) != set(feature_names):
+            raise ValueError("features must match the registered model feature names")
+        rows = SignalModelTrainer._feature_row(feature_names, features)
+        return SignalModelTrainer.predict_probabilities(artifact, rows)[0]
+
+    @staticmethod
+    def predict_probabilities(artifact: bytes, rows: np.ndarray) -> list[float]:
+        """Return the positive (label 1) class probability for each row.
+
+        Columns must be in the model's feature order. The model is loaded once for
+        all rows, so use this instead of calling `predict_probability` in a loop.
+        """
+        if not np.isfinite(rows).all():
+            raise ValueError("features must contain only finite values")
+        if len(rows) == 0:
+            return []
+        # Only internally generated registry artifacts are loaded here.
+        model = pickle.loads(artifact)
         classes = list(model.classes_)
         if 1 not in classes:
             raise ValueError("registered model does not support positive-class probabilities")
-        probability = model.predict_proba(SignalModelTrainer._feature_row(feature_names, features))[
-            0
-        ][classes.index(1)]
-        return float(probability)
+        return model.predict_proba(rows)[:, classes.index(1)].tolist()
 
     @staticmethod
     def _feature_row(feature_names: list[str], features: dict[str, float]) -> np.ndarray:

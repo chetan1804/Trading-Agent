@@ -6,7 +6,7 @@ from typing import Literal
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query, Request
 from trading.backtesting.costs import TransactionCosts
-from trading.backtesting.engine import BacktestConfig, BacktestEngine
+from trading.backtesting.engine import BacktestConfig, BacktestEngine, BacktestResult
 from trading.backtesting.metrics import (
     calculate_monthly_returns,
     calculate_performance_metrics,
@@ -18,10 +18,12 @@ from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
 from trading.ml.targets import next_period_direction
 from trading.ml.trainer import SignalModelTrainer
+from trading.strategies.base import Strategy
 from trading.strategies.buy_hold import BuyAndHoldStrategy
 from trading.strategies.ml_strategy import MLProbabilityStrategy
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 
+from app.core.cpu_work import run_cpu_bound
 from app.repositories.models import ModelRegistryRepository
 
 router = APIRouter(prefix="/api", tags=["backtests"])
@@ -32,6 +34,56 @@ def _finite_metrics(metrics: dict[str, float | int]) -> dict[str, float | int | 
         key: float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
         for key, value in metrics.items()
     }
+
+
+def _prepare_backtest_data(
+    stored_bars: list[dict[str, object]],
+    symbol: str,
+    limit: int,
+    start_date: date | None,
+    end_date: date | None,
+) -> tuple[pd.DataFrame, float]:
+    """Return the requested bars with features, and the history's bars per year."""
+    if stored_bars:
+        # Engineer indicators over the complete history so the requested window
+        # retains its warm-up values and can detect crossovers at its boundary.
+        market_data = pd.DataFrame(stored_bars)
+        market_data["symbol"] = symbol
+    else:
+        market_data = generate_synthetic_ohlcv(symbol=symbol, periods=max(limit, 120), seed=7)
+
+    feature_frame = engineer_features(market_data)
+    timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
+    # Use the whole history: the requested window can be shorter than a trading day.
+    periods_per_year = infer_periods_per_year(timestamps)
+    if start_date:
+        feature_frame = feature_frame.loc[timestamps >= pd.Timestamp(start_date, tz="UTC")]
+        timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
+    if end_date:
+        end_exclusive = pd.Timestamp(end_date + timedelta(days=1), tz="UTC")
+        feature_frame = feature_frame.loc[timestamps < end_exclusive]
+    return feature_frame.tail(limit).reset_index(drop=True), periods_per_year
+
+
+def _run_with_metrics(
+    engine: BacktestEngine,
+    run_data: pd.DataFrame,
+    strategies: list[Strategy],
+    periods_per_year: float,
+) -> list[tuple[BacktestResult, dict[str, float | int]]]:
+    results = [engine.run(run_data, strategy) for strategy in strategies]
+    return [
+        (
+            result,
+            calculate_performance_metrics(
+                result.equity_curve,
+                result.trades,
+                periods_per_year=periods_per_year,
+                turnover_value=result.turnover,
+            ),
+        )
+        for result in results
+    ]
 
 
 @router.get("/backtests/run")
@@ -56,32 +108,11 @@ async def run_backtest(
         raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
     symbol_upper = symbol.upper()
     store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol_upper, [])
-    if stored_bars:
-        # Engineer indicators over the complete history so the requested window
-        # retains its warm-up values and can detect crossovers at its boundary.
-        market_data = pd.DataFrame(stored_bars)
-        market_data["symbol"] = symbol_upper
-        data_source = "ingested"
-    else:
-        market_data = generate_synthetic_ohlcv(
-            symbol=symbol_upper,
-            periods=max(limit, 120),
-            seed=7,
-        )
-        data_source = "synthetic"
-
-    feature_frame = engineer_features(market_data)
-    timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
-    # Use the whole history: the requested window can be shorter than a trading day.
-    periods_per_year = infer_periods_per_year(timestamps)
-    if start_date:
-        feature_frame = feature_frame.loc[timestamps >= pd.Timestamp(start_date, tz="UTC")]
-        timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
-    if end_date:
-        end_exclusive = pd.Timestamp(end_date + timedelta(days=1), tz="UTC")
-        feature_frame = feature_frame.loc[timestamps < end_exclusive]
-    run_data = feature_frame.tail(limit).reset_index(drop=True)
+    stored_bars = list(store.get(symbol_upper, []))
+    data_source = "ingested" if stored_bars else "synthetic"
+    run_data, periods_per_year = await run_cpu_bound(
+        _prepare_backtest_data, stored_bars, symbol_upper, limit, start_date, end_date
+    )
     if run_data.empty:
         raise HTTPException(status_code=422, detail="no market bars fall within the selected range")
 
@@ -137,29 +168,20 @@ async def run_backtest(
     else:
         selected_strategy = BuyAndHoldStrategy()
 
-    moving_average_result = engine.run(
+    (
+        (_, moving_average_metrics),
+        (_, buy_and_hold_metrics),
+        (result, metrics),
+    ) = await run_cpu_bound(
+        _run_with_metrics,
+        engine,
         run_data,
-        MovingAverageCrossoverStrategy(fast_window=20, slow_window=50),
-    )
-    buy_and_hold_result = engine.run(run_data, BuyAndHoldStrategy())
-    result = engine.run(run_data, selected_strategy)
-    metrics = calculate_performance_metrics(
-        result.equity_curve,
-        result.trades,
-        periods_per_year=periods_per_year,
-        turnover_value=result.turnover,
-    )
-    moving_average_metrics = calculate_performance_metrics(
-        moving_average_result.equity_curve,
-        moving_average_result.trades,
-        periods_per_year=periods_per_year,
-        turnover_value=moving_average_result.turnover,
-    )
-    buy_and_hold_metrics = calculate_performance_metrics(
-        buy_and_hold_result.equity_curve,
-        buy_and_hold_result.trades,
-        periods_per_year=periods_per_year,
-        turnover_value=buy_and_hold_result.turnover,
+        [
+            MovingAverageCrossoverStrategy(fast_window=20, slow_window=50),
+            BuyAndHoldStrategy(),
+            selected_strategy,
+        ],
+        periods_per_year,
     )
 
     normalized_metrics = _finite_metrics(metrics)
@@ -228,20 +250,18 @@ async def walk_forward_backtest(
 ) -> dict[str, object]:
     symbol_upper = symbol.upper()
     store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol_upper, [])
-    if stored_bars:
-        market_data = pd.DataFrame(stored_bars)
-        market_data["symbol"] = symbol_upper
-        data_source = "ingested"
-    else:
-        market_data = generate_synthetic_ohlcv(
-            symbol=symbol_upper,
-            periods=limit,
-            seed=7,
-        )
-        data_source = "synthetic"
+    stored_bars = list(store.get(symbol_upper, []))
+    data_source = "ingested" if stored_bars else "synthetic"
 
-    featured_data = engineer_features(market_data).tail(limit).reset_index(drop=True)
+    def prepare_data() -> pd.DataFrame:
+        if stored_bars:
+            market_data = pd.DataFrame(stored_bars)
+            market_data["symbol"] = symbol_upper
+        else:
+            market_data = generate_synthetic_ohlcv(symbol=symbol_upper, periods=limit, seed=7)
+        return engineer_features(market_data).tail(limit).reset_index(drop=True)
+
+    featured_data = await run_cpu_bound(prepare_data)
     config = WalkForwardConfig(
         training_window=training_window,
         validation_window=validation_window,
@@ -289,7 +309,8 @@ async def walk_forward_backtest(
         )
 
     try:
-        result = run_walk_forward(
+        result = await run_cpu_bound(
+            run_walk_forward,
             featured_data,
             build_strategy,
             config=config,

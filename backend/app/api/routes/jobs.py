@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from trading.jobs.service import execute_job
 
+from app.core.cpu_work import run_cpu_bound
+
 router = APIRouter(prefix="/api", tags=["jobs"])
 
 
@@ -24,7 +26,7 @@ class JobRequest(BaseModel):
 async def _run_job(store: object, job_id: str, payload: dict[str, object]) -> None:
     await store.set_running(job_id)  # type: ignore[attr-defined]
     try:
-        result = execute_job(payload)
+        result = await run_cpu_bound(execute_job, payload)
         await store.set_succeeded(job_id, result)  # type: ignore[attr-defined]
     except (TypeError, ValueError, OverflowError) as error:
         await store.set_failed(job_id, str(error))  # type: ignore[attr-defined]

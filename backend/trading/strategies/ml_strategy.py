@@ -46,14 +46,13 @@ class MLProbabilityStrategy:
             raise ValueError("Strategy input contains invalid timestamps")
         data = data.sort_values(["symbol", "timestamp"], kind="stable")
 
+        probabilities = SignalModelTrainer.predict_probabilities(
+            self.artifact, data[list(self.feature_names)].to_numpy(dtype=float)
+        )
         signals: list[TradingSignal] = []
-        for _, row in data.iterrows():
-            values = {name: float(row[name]) for name in self.feature_names}
-            probability = SignalModelTrainer.predict_probability(
-                self.artifact,
-                feature_names=list(self.feature_names),
-                features=values,
-            )
+        for symbol, timestamp, probability in zip(
+            data["symbol"], data["timestamp"], probabilities, strict=True
+        ):
             action: SignalAction = "HOLD"
             reason = f"Positive-return probability {probability:.3f} is between thresholds."
             confidence = probability
@@ -72,8 +71,8 @@ class MLProbabilityStrategy:
                 )
             signals.append(
                 TradingSignal(
-                    symbol=str(row["symbol"]),
-                    timestamp=row["timestamp"].to_pydatetime().astimezone(UTC),
+                    symbol=str(symbol),
+                    timestamp=timestamp.to_pydatetime().astimezone(UTC),
                     action=action,
                     confidence=float(confidence),
                     reason=reason,

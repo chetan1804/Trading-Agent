@@ -1,7 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
+import trading.ml.trainer as trainer_module
 from app.config import Settings
 from app.main import create_app
 from fastapi.testclient import TestClient
@@ -106,3 +108,32 @@ def test_next_period_direction_leaves_final_target_unknown() -> None:
     assert labels.iloc[0] == 1
     assert labels.iloc[1] == 0
     assert pd.isna(labels.iloc[2])
+
+
+@pytest.mark.parametrize("model_type", ["logistic_regression", "random_forest"])
+def test_batch_probabilities_match_single_rows_and_load_the_model_once(
+    monkeypatch, model_type: str
+) -> None:
+    rows = np.array([[index / 10 - 2, (index * 7) % 5] for index in range(40)], dtype=float)
+    artifact = SignalModelTrainer().fit_artifact(
+        features={"a": rows[:, 0].tolist(), "b": rows[:, 1].tolist()},
+        labels=[int(value > 0) for value in rows[:, 0]],
+        model_type=model_type,
+    )
+    single = [
+        SignalModelTrainer.predict_probability(
+            artifact, feature_names=["a", "b"], features={"b": b, "a": a}
+        )
+        for a, b in rows
+    ]
+    loads = []
+    original = trainer_module.pickle.loads
+    monkeypatch.setattr(
+        trainer_module.pickle, "loads", lambda data: loads.append(1) or original(data)
+    )
+
+    assert SignalModelTrainer.predict_probabilities(artifact, rows) == pytest.approx(single)
+    assert len(loads) == 1
+    assert SignalModelTrainer.predict_probabilities(artifact, rows[:0]) == []
+    with pytest.raises(ValueError, match="finite"):
+        SignalModelTrainer.predict_probabilities(artifact, np.array([[1.0, np.nan]]))

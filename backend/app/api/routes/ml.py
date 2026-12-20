@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from trading.ml.trainer import SignalModelTrainer
 
+from app.core.cpu_work import run_cpu_bound
 from app.core.security import require_api_key
 from app.repositories.models import ModelRegistryRepository
 
@@ -34,7 +35,8 @@ async def train_ml(
 ) -> dict[str, object]:
     trainer = SignalModelTrainer()
     try:
-        summary, artifact = trainer.train_with_artifact(
+        summary, artifact = await run_cpu_bound(
+            trainer.train_with_artifact,
             features=request.features,
             labels=request.labels,
             model_type=request.model_type,
@@ -64,7 +66,8 @@ async def predict_ml(
     if model is None:
         raise HTTPException(status_code=404, detail="registered model not found")
     try:
-        prediction = SignalModelTrainer.predict(
+        prediction = await run_cpu_bound(
+            SignalModelTrainer.predict,
             model.artifact,
             feature_names=model.feature_names,
             features=request.features,
@@ -139,7 +142,8 @@ async def predict_active_ml(request: MLPredictRequest, http_request: Request) ->
         raise HTTPException(status_code=404, detail="no active model has been promoted")
     model, _ = active
     try:
-        prediction = SignalModelTrainer.predict(
+        prediction = await run_cpu_bound(
+            SignalModelTrainer.predict,
             model.artifact,
             feature_names=model.feature_names,
             features=request.features,
