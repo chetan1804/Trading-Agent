@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
@@ -39,6 +39,7 @@ from app.api.routes.risk import router as risk_router
 from app.api.routes.strategies import router as strategies_router
 from app.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.core.security import require_api_key
 from app.repositories.audit_logs import AuditLogRepository
 from app.repositories.market_data import MarketDataRepository
 from app.repositories.paper_equity import PaperEquityRepository
@@ -262,25 +263,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logger.exception("audit_event_persist_failed request_id=%s", request_id)
         return response
 
+    # Health checks stay open for container probes. Every route on the other routers
+    # needs the key when API_AUTH_ENABLED is true; add new routers to this list.
     application.include_router(health_router)
-    application.include_router(audit_router)
-    application.include_router(jobs_router)
-    application.include_router(market_data_router)
-    application.include_router(features_router)
-    application.include_router(strategies_router)
-    application.include_router(backtests_router)
-    application.include_router(risk_router)
-    application.include_router(paper_trading_router)
-    application.include_router(portfolio_router)
-    application.include_router(dashboard_router)
-    application.include_router(ai_router)
-    application.include_router(agents_router)
-    application.include_router(monitoring_router)
-    application.include_router(news_router)
-    application.include_router(deployment_router)
-    application.include_router(broker_router)
-    application.include_router(performance_router)
-    application.include_router(ml_router)
+    private_routers = (
+        audit_router,
+        jobs_router,
+        market_data_router,
+        features_router,
+        strategies_router,
+        backtests_router,
+        risk_router,
+        paper_trading_router,
+        portfolio_router,
+        dashboard_router,
+        ai_router,
+        agents_router,
+        monitoring_router,
+        news_router,
+        deployment_router,
+        broker_router,
+        performance_router,
+        ml_router,
+    )
+    for router in private_routers:
+        application.include_router(router, dependencies=[Depends(require_api_key)])
     return application
 
 

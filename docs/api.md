@@ -2,7 +2,7 @@
 
 The API is served by FastAPI. For a local run, the base URL is `http://localhost:8001`; the interactive OpenAPI page is at `/docs` and the schema is at `/openapi.json`.
 
-All routes below are relative to the base URL. Paths beginning with `/api` are subject to Redis-backed rate limits. In production, configure `API_AUTH_ENABLED=true` and a unique `API_KEY` of at least 32 characters. Routes marked **Key when enabled** require `X-API-Key` when API authentication is enabled. Routes marked **No route key** do not declare that dependency.
+All routes below are relative to the base URL. Paths beginning with `/api` are subject to Redis-backed rate limits. In production, configure `API_AUTH_ENABLED=true` and a unique `API_KEY` of at least 32 characters. When API authentication is enabled, every `/api` route requires the `X-API-Key` header, marked **Key when enabled**; this includes the market-data WebSocket, which closes with code 1008 without it. Only `/health` and `/health/ready` stay open, for container health checks, and are marked **Public**. FastAPI's `/docs` and `/openapi.json` also stay open: they describe the routes but return no account data.
 
 ## Health
 
@@ -17,16 +17,16 @@ Health routes are outside the `/api` rate limiter.
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
-| `GET` | `/api/market-data/quote` | Latest cached or synthetic quote; response `data_source` identifies which. Query: `symbol` (default `RELIANCE.NS`). | No route key |
-| `GET` | `/api/market-data/history` | Recent cached or synthetic OHLCV bars; response `data_source` identifies which. Query: `symbol`, `limit` (1–500, default 20). | No route key |
-| `GET` | `/api/market-data/news` | Deterministic sample headlines. Query: `symbol`, `limit` (1–10, default 5). | No route key |
-| `GET` | `/api/market-data/validate` | Validate cached or synthetic bars, with optional cadence and return-outlier checks; response `data_source` identifies the input. Query: `symbol`, `limit` (1–500, default 20), `expected_interval` (Pandas duration such as `1h` or `1D`), `max_abs_close_return` (positive fractional threshold, default 1.0), `check_outliers` (default true). | No route key |
-| `GET` | `/api/market-data/stored` | Cached bars currently available to this API process. Query: `symbol`, `limit` (1–500, default 50). | No route key |
-| `WebSocket` | `/api/market-data/stream` | Read-only bounded stream of local quote snapshots. Query: `symbol`, `max_updates` (1–60, default 10), `interval_ms` (100–60000, default 1000). | No route key |
+| `GET` | `/api/market-data/quote` | Latest cached or synthetic quote; response `data_source` identifies which. Query: `symbol` (default `RELIANCE.NS`). | Key when enabled |
+| `GET` | `/api/market-data/history` | Recent cached or synthetic OHLCV bars; response `data_source` identifies which. Query: `symbol`, `limit` (1–500, default 20). | Key when enabled |
+| `GET` | `/api/market-data/news` | Deterministic sample headlines. Query: `symbol`, `limit` (1–10, default 5). | Key when enabled |
+| `GET` | `/api/market-data/validate` | Validate cached or synthetic bars, with optional cadence and return-outlier checks; response `data_source` identifies the input. Query: `symbol`, `limit` (1–500, default 20), `expected_interval` (Pandas duration such as `1h` or `1D`), `max_abs_close_return` (positive fractional threshold, default 1.0), `check_outliers` (default true). | Key when enabled |
+| `GET` | `/api/market-data/stored` | Cached bars currently available to this API process. Query: `symbol`, `limit` (1–500, default 50). | Key when enabled |
+| `WebSocket` | `/api/market-data/stream` | Read-only bounded stream of local quote snapshots. Query: `symbol`, `max_updates` (1–60, default 10), `interval_ms` (100–60000, default 1000). | Key when enabled |
 | `POST` | `/api/market-data/ingest` | Validate, persist, and cache up to 10,000 supplied OHLCV bars per request. | Key when enabled |
-| `GET` | `/api/features/engineer` | Latest engineered feature rows. Query: `symbol`, `limit` (1–200, default 20). | No route key |
+| `GET` | `/api/features/engineer` | Latest engineered feature rows. Query: `symbol`, `limit` (1–200, default 20). | Key when enabled |
 | `POST` | `/api/news/ingest` | Normalize supplied headlines, deduplicate them, score lexical sentiment, and persist the results. Accepts 1–500 articles. | Key when enabled |
-| `GET` | `/api/news` | Recent persisted headlines and sentiment. Query: required `symbol`, `limit` (1–200, default 20). | No route key |
+| `GET` | `/api/news` | Recent persisted headlines and sentiment. Query: required `symbol`, `limit` (1–200, default 20). | Key when enabled |
 
 Market-data bars use timestamps and `open`, `high`, `low`, `close`, and `volume`. Ingestion normalizes naive timestamps as UTC, validates OHLC constraints, rejects duplicate normalized timestamps within one batch, and upserts by symbol and timestamp across requests. PostgreSQL writes are split into batches of 1,000 rows and committed together. The `stored` endpoint returns the process cache; PostgreSQL is the durable store.
 
@@ -63,12 +63,12 @@ Omit `X-API-Key` only when API authentication is disabled. Synthetic fallback da
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
-| `GET` | `/api/strategies/generate` | Generate moving-average signals from cached or synthetic bars. Query: `symbol`, `limit` (1–200, default 20). | No route key |
+| `GET` | `/api/strategies/generate` | Generate moving-average signals from cached or synthetic bars. Query: `symbol`, `limit` (1–200, default 20). | Key when enabled |
 | `POST` | `/api/strategies/run` | Evaluate latest ingested bar, risk-check a signal, and record a decision or stage an unfilled paper order. | Key when enabled |
 | `GET` | `/api/strategies/decisions` | Recent strategy decisions. Query: `limit` (1–200, default 50). | Key when enabled |
-| `GET` | `/api/backtests/run` | Single-window moving-average or Buy & Hold backtest and comparison. | No route key |
-| `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation; supports moving-average and ML probability strategies. | No route key |
-| `POST` | `/api/risk/evaluate` | Evaluate a supplied proposal and account state against configured risk limits. | No route key |
+| `GET` | `/api/backtests/run` | Single-window moving-average or Buy & Hold backtest and comparison. | Key when enabled |
+| `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation; supports moving-average and ML probability strategies. | Key when enabled |
+| `POST` | `/api/risk/evaluate` | Evaluate a supplied proposal and account state against configured risk limits. | Key when enabled |
 
 Backtest parameters:
 
@@ -98,13 +98,13 @@ For a single-window registered-model backtest, set `strategy_id=registered_model
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
 | `POST` | `/api/ml/train` | Chronologically train and register Logistic Regression or Random Forest. | Key when enabled |
-| `GET` | `/api/models` | List registered model metadata. | No route key |
-| `GET` | `/api/models/active` | Get the promoted model metadata. | No route key |
-| `POST` | `/api/models/{model_version}/predict` | Predict from a registered model and record a prediction observation. | No route key |
-| `POST` | `/api/models/predict` | Predict using the currently promoted model and record an observation. | No route key |
+| `GET` | `/api/models` | List registered model metadata. | Key when enabled |
+| `GET` | `/api/models/active` | Get the promoted model metadata. | Key when enabled |
+| `POST` | `/api/models/{model_version}/predict` | Predict from a registered model and record a prediction observation. | Key when enabled |
+| `POST` | `/api/models/predict` | Predict using the currently promoted model and record an observation. | Key when enabled |
 | `POST` | `/api/models/predictions/{prediction_id}/outcome` | Record the later binary outcome for a prediction. | Key when enabled |
 | `POST` | `/api/models/{model_version}/promote` | Select a registered model for default inference. | Key when enabled |
-| `GET` | `/api/monitoring/overview` | Model and paper-execution monitoring snapshot with alerts. | No route key |
+| `GET` | `/api/monitoring/overview` | Model and paper-execution monitoring snapshot with alerts. | Key when enabled |
 
 Training body:
 
@@ -127,10 +127,10 @@ Feature arrays must have equal lengths and labels must be binary. Labels are cal
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
-| `GET` | `/api/dashboard/overview` | Combined portfolio, performance, execution, and risk dashboard snapshot. | No route key |
-| `GET` | `/api/portfolio/summary` | Current paper cash, positions, marks, and P&L. | No route key |
-| `GET` | `/api/portfolio/snapshot` | Alias returning the current portfolio snapshot. | No route key |
-| `GET` | `/api/performance/summary` | Marked account return, P&L, fills, and available historical metrics. | No route key |
+| `GET` | `/api/dashboard/overview` | Combined portfolio, performance, execution, and risk dashboard snapshot. | Key when enabled |
+| `GET` | `/api/portfolio/summary` | Current paper cash, positions, marks, and P&L. | Key when enabled |
+| `GET` | `/api/portfolio/snapshot` | Alias returning the current portfolio snapshot. | Key when enabled |
+| `GET` | `/api/performance/summary` | Marked account return, P&L, fills, and available historical metrics. | Key when enabled |
 | `POST` | `/api/paper-trading/orders` | Risk-check and stage an unfilled paper order. | Key when enabled |
 | `POST` | `/api/paper-trading/orders/{order_id}/cancel` | Cancel an active paper order. | Key when enabled |
 | `POST` | `/api/paper-trading/orders/{order_id}/fill` | Apply an explicit simulated fill with fees and slippage. | Key when enabled |
@@ -156,15 +156,15 @@ Market updates match existing orders only; they do not create orders. Bar timest
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
-| `POST` | `/api/ai/research` | Deterministic summary of caller-supplied snapshot, headlines, and excerpts. | No route key |
-| `POST` | `/api/ai/sentiment` | Rule-based sentiment summary of supplied headlines. | No route key |
-| `POST` | `/api/ai/rag` | Chunked lexical retrieval with citations for supplied document excerpts or source objects. | No route key |
-| `POST` | `/api/agents/run` | Deterministic research workflow returning supplied data, indicators, observations, risks, uncertainties, sources, and a non-binding analysis. | No route key |
-| `POST` | `/api/jobs` | Queue a bounded `ai_research` or synthetic-data `backtest` background job. | No route key |
-| `GET` | `/api/jobs/{job_id}` | Read queued, running, succeeded, or failed job status and result. | No route key |
+| `POST` | `/api/ai/research` | Deterministic summary of caller-supplied snapshot, headlines, and excerpts. | Key when enabled |
+| `POST` | `/api/ai/sentiment` | Rule-based sentiment summary of supplied headlines. | Key when enabled |
+| `POST` | `/api/ai/rag` | Chunked lexical retrieval with citations for supplied document excerpts or source objects. | Key when enabled |
+| `POST` | `/api/agents/run` | Deterministic research workflow returning supplied data, indicators, observations, risks, uncertainties, sources, and a non-binding analysis. | Key when enabled |
+| `POST` | `/api/jobs` | Queue a bounded `ai_research` or synthetic-data `backtest` background job. | Key when enabled |
+| `GET` | `/api/jobs/{job_id}` | Read queued, running, succeeded, or failed job status and result. | Key when enabled |
 | `GET` | `/api/audit-logs` | Recent write-request audit metadata. Query: `limit` (1–500, default 100). | Key when enabled |
-| `GET` | `/api/broker/status` | Configured broker mode and live-trading status. | No route key |
-| `GET` | `/api/deployment/status` | Runtime configuration and live deployment readiness summary. Returns `ok` or `degraded` and reports PostgreSQL, Redis, market-data, broker, and model-service availability. | No route key |
+| `GET` | `/api/broker/status` | Configured broker mode and live-trading status. | Key when enabled |
+| `GET` | `/api/deployment/status` | Runtime configuration and live deployment readiness summary. Returns `ok` or `degraded` and reports PostgreSQL, Redis, market-data, broker, and model-service availability. | Key when enabled |
 
 For `/api/ai/rag`, `documents` remains a list of strings with generated IDs (`document-1`, etc.). Alternatively, provide `sources` as objects containing a stable caller-assigned `source_id` and `text`. Long sources are split into overlapping chunks, ranked using lexical inverse-document-frequency scores, and returned with chunk indexes and cited source IDs. Retrieval is local and lexical; it does not use embeddings or an LLM.
 

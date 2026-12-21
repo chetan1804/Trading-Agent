@@ -877,3 +877,6 @@ footer {
     animation-iteration-count: 1 !important;
   }
 }
+
+.api-key-form{display:flex;gap:8px;align-items:center}.api-key-form input{width:min(320px,45vw);border:1px solid #71484b;border-radius:5px;background:#1d1416;color:#f2c5c5;padding:8px 10px;font-size:11px}
+@media(max-width:650px){.api-key-form{flex-direction:column;align-items:stretch}.api-key-form input{width:100%}}

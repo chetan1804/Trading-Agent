@@ -143,7 +143,39 @@ type BackgroundJob = {
 };
 
 const API_ORIGIN = (import.meta.env.VITE_API_URL as string | undefined)?.trim() || "";
-const DASHBOARD_URL = `${API_ORIGIN}/api/dashboard/overview`;
+// The key is typed in by the user and kept for this browser tab only. It is never
+// built into the bundle, where anyone who can load the page could read it.
+const API_KEY_STORAGE = "trading-agent.api-key";
+const API_KEY_REQUIRED_EVENT = "trading-agent:api-key-required";
+
+function storedApiKey() {
+  try {
+    return window.sessionStorage.getItem(API_KEY_STORAGE) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveApiKey(key: string | null) {
+  try {
+    if (key) window.sessionStorage.setItem(API_KEY_STORAGE, key);
+    else window.sessionStorage.removeItem(API_KEY_STORAGE);
+  } catch {
+    // Storage can be blocked; the key then lasts until the page reloads.
+  }
+}
+
+async function apiFetch(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  const key = storedApiKey();
+  if (key) headers.set("X-API-Key", key);
+  const response = await fetch(`${API_ORIGIN}${path}`, { ...init, headers });
+  if (response.status === 401) {
+    window.dispatchEvent(new Event(API_KEY_REQUIRED_EVENT));
+    throw new Error(key ? "The saved API key was rejected" : "An API key is required");
+  }
+  return response;
+}
 const money = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
@@ -177,6 +209,9 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
+  const [apiKeyNeeded, setApiKeyNeeded] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [hasApiKey, setHasApiKey] = useState(() => Boolean(storedApiKey()));
   const [researchSymbol, setResearchSymbol] = useState("RELIANCE.NS");
   const [researchPrice, setResearchPrice] = useState("");
   const [researchChange, setResearchChange] = useState("");
@@ -269,7 +304,7 @@ function App() {
       if (backtestEnd) params.set("end_date", backtestEnd);
     }
     try {
-      const response = await fetch(`${API_ORIGIN}${endpoint}?${params.toString()}`);
+      const response = await apiFetch(`${endpoint}?${params.toString()}`);
       if (!response.ok) {
         const detail = (await response.json().catch(() => ({}))) as { detail?: string };
         throw new Error(detail.detail ?? `API returned ${response.status}`);
@@ -299,7 +334,7 @@ function App() {
     setAgentLoading(true);
     setAgentError(null);
     try {
-      const response = await fetch(`${API_ORIGIN}/api/agents/run`, {
+      const response = await apiFetch("/api/agents/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(agentPayload()),
@@ -319,7 +354,7 @@ function App() {
     setResearchLoading(true);
     setResearchError(null);
     try {
-      const response = await fetch(`${API_ORIGIN}/api/ai/research`, {
+      const response = await apiFetch("/api/ai/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -367,7 +402,7 @@ function App() {
               limit: Number(backtestBars),
               initial_cash: Number(backtestCapital),
             };
-      const response = await fetch(`${API_ORIGIN}/api/jobs`, {
+      const response = await apiFetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -397,7 +432,7 @@ function App() {
     else setJobPolling(true);
     setJobError(null);
     try {
-      const response = await fetch(`${API_ORIGIN}/api/jobs/${encodeURIComponent(jobId.trim())}`);
+      const response = await apiFetch(`/api/jobs/${encodeURIComponent(jobId.trim())}`);
       if (!response.ok) {
         const detail = (await response.json().catch(() => ({}))) as { detail?: string };
         throw new Error(detail.detail ?? `API returned ${response.status}`);
@@ -421,7 +456,7 @@ function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(DASHBOARD_URL);
+      const response = await apiFetch("/api/dashboard/overview");
       if (!response.ok) throw new Error(`API returned ${response.status}`);
       setData((await response.json()) as DashboardPayload);
       setError(null);
@@ -432,7 +467,7 @@ function App() {
       setLoading(false);
     }
     try {
-      const response = await fetch(`${API_ORIGIN}/api/monitoring/overview`);
+      const response = await apiFetch("/api/monitoring/overview");
       if (!response.ok) throw new Error(`API returned ${response.status}`);
       setMonitoring((await response.json()) as MonitoringPayload);
       setMonitoringError(null);
@@ -440,6 +475,29 @@ function App() {
       setMonitoringError(fetchError instanceof Error ? fetchError.message : "Request failed");
     }
   }, []);
+
+  useEffect(() => {
+    const requireKey = () => setApiKeyNeeded(true);
+    window.addEventListener(API_KEY_REQUIRED_EVENT, requireKey);
+    return () => window.removeEventListener(API_KEY_REQUIRED_EVENT, requireKey);
+  }, []);
+
+  const submitApiKey = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const key = apiKeyDraft.trim();
+    if (!key) return;
+    saveApiKey(key);
+    setHasApiKey(true);
+    setApiKeyDraft("");
+    setApiKeyNeeded(false);
+    void refresh();
+  };
+
+  const forgetApiKey = () => {
+    saveApiKey(null);
+    setHasApiKey(false);
+    void refresh();
+  };
 
   useEffect(() => {
     void refresh();
@@ -516,6 +574,7 @@ function App() {
           </div>
           <div className="topbar-actions">
             <span className="environment"><span className="status-dot" /> PAPER</span>
+            {hasApiKey && <button className="refresh-button" onClick={forgetApiKey}>Forget API key</button>}
             <button className="refresh-button" onClick={() => void refresh()} disabled={loading}>
               <span aria-hidden="true">↻</span> {loading ? "Updating" : "Refresh"}
             </button>
@@ -527,7 +586,17 @@ function App() {
           <span>{updatedAt ? `Updated ${updatedAt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })} IST` : "Waiting for API"}</span>
         </div>
 
-        {error && (
+        {apiKeyNeeded && (
+          <section className="notice" role="alert">
+            <div><strong>API key required</strong><p>{hasApiKey ? "The saved key was rejected. " : ""}Enter the API key configured on the server. It is kept only for this browser tab.</p></div>
+            <form className="api-key-form" onSubmit={submitApiKey}>
+              <input type="password" aria-label="API key" autoComplete="off" value={apiKeyDraft} onChange={(event) => setApiKeyDraft(event.target.value)} placeholder="X-API-Key" />
+              <button type="submit" disabled={!apiKeyDraft.trim()}>Use key</button>
+            </form>
+          </section>
+        )}
+
+        {error && !apiKeyNeeded && (
           <section className="notice" role="alert">
             <div><strong>Dashboard data unavailable</strong><p>{error}. Check that the API is running{API_ORIGIN ? ` at ${API_ORIGIN}` : ""}.</p></div>
             <button onClick={() => void refresh()}>Retry</button>
