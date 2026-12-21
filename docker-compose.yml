@@ -8,6 +8,10 @@ services:
       BACKEND_URL: http://backend:8000
     ports:
       - "${FRONTEND_PORT:-5173}:8080"
+    networks:
+      default:
+        # Fixed so the backend can trust this proxy's X-Forwarded-For header.
+        ipv4_address: ${NGINX_IP:-172.30.0.10}
     depends_on:
       backend:
         condition: service_healthy
@@ -42,6 +46,9 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
       RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-120}
       RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      # Only nginx, not the whole network: requests to the published API port arrive
+      # through the network gateway, and must not be able to set their own address.
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-${NGINX_IP:-172.30.0.10}}
     depends_on:
       postgres:
         condition: service_healthy
@@ -95,6 +102,12 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-172.30.0.0/24}
 
 volumes:
   postgres_data:

@@ -17,6 +17,7 @@ from trading.broker.paper_broker import PaperBroker
 from trading.jobs.store import InMemoryJobStore, RedisJobStore
 from trading.risk.limits import RiskLimits
 from trading.risk.manager import RiskManager
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.api.routes.agents import router as agents_router
 from app.api.routes.ai import router as ai_router
@@ -288,6 +289,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     for router in private_routers:
         application.include_router(router, dependencies=[Depends(require_api_key)])
+    if app_settings.trusted_proxies:
+        # Added last, so it runs first: rate limits and audit records then see the
+        # client behind the proxy. The header is read from the right, so a client
+        # cannot choose its own address by sending X-Forwarded-For itself.
+        application.add_middleware(
+            ProxyHeadersMiddleware, trusted_hosts=app_settings.trusted_proxies
+        )
     return application
 
 

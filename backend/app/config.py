@@ -1,3 +1,4 @@
+import ipaddress
 from functools import lru_cache
 from typing import Literal, Self
 
@@ -25,6 +26,27 @@ class Settings(BaseSettings):
     cors_allowed_origins: str = "http://localhost:5173"
     rate_limit_requests: int = Field(default=120, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+    # Comma-separated proxy addresses or networks whose X-Forwarded-For header is
+    # trusted to name the client. Empty: use the connecting address, as without a proxy.
+    trusted_proxy_ips: str = ""
+
+    @property
+    def trusted_proxies(self) -> list[str]:
+        return [item.strip() for item in self.trusted_proxy_ips.split(",") if item.strip()]
+
+    @model_validator(mode="after")
+    def validate_trusted_proxies(self) -> Self:
+        for proxy in self.trusted_proxies:
+            if proxy == "*":
+                # Trusting everyone would let any client choose its rate-limit identity.
+                raise ValueError("TRUSTED_PROXY_IPS must list specific proxy addresses, not *")
+            try:
+                ipaddress.ip_network(proxy)
+            except ValueError as error:
+                raise ValueError(
+                    f"TRUSTED_PROXY_IPS entry {proxy!r} is not an IP address or network"
+                ) from error
+        return self
 
     @model_validator(mode="after")
     def validate_api_auth(self) -> Self:
