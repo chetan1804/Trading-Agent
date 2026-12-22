@@ -19,3 +19,6 @@ frontend/build
 .env
 .env.*
 !/.env.example
+data
+dist
+notebooks

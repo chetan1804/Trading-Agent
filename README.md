@@ -64,6 +64,8 @@ The dashboard **Market research** section includes a background-job panel for qu
 
 After starting the complete stack, run `make docker-smoke` to check backend liveness/readiness, deployment status, and frontend health. Override endpoints with `SMOKE_API_URL` and `SMOKE_FRONTEND_URL` when the published ports differ. The check is read-only and does not create paper orders or mutate account state.
 
+The backend image installs the exact dependency versions in `uv.lock` (the build fails if the lock no longer matches `pyproject.toml`; run `uv lock` after changing dependencies) and runs as the unprivileged `app` user (uid 10001), which can read but not change the application code.
+
 For a hosted deployment, provide a managed PostgreSQL database and Redis service, set `APP_ENV=production`, enable API authentication with a unique `API_KEY` of at least 32 characters, and configure `CORS_ALLOWED_ORIGINS` for the dashboard origin. Set `VITE_API_URL` to the public HTTPS API origin before building the frontend image. Keep `ENABLE_TRADING=false`; the application has no live broker integration. Never use Compose's local fallback database credentials on a public host.
 
 ## Market data
