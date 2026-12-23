@@ -17,7 +17,9 @@ async def check_database(engine: AsyncEngine) -> bool:
     try:
         async with engine.connect() as connection:
             await connection.execute(text("SELECT 1"))
-    except SQLAlchemyError:
+    except (SQLAlchemyError, OSError):
+        # asyncpg reports a refused or unreachable server as OSError, which
+        # SQLAlchemy does not wrap, so catch both to report "unavailable".
         return False
     return True
 

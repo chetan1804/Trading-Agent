@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import pytest
 from app.config import Settings
 from app.main import create_app
 from fastapi.testclient import TestClient
@@ -65,6 +66,7 @@ def test_feature_engineering_api_endpoints_work() -> None:
         assert payload["rows"][0]["close"] > 0
 
 
+@pytest.mark.db
 def test_market_data_history_prefers_ingested_bars() -> None:
     app = create_app(Settings(enable_trading=False))
     with TestClient(app) as client:
@@ -99,6 +101,7 @@ def test_market_data_history_prefers_ingested_bars() -> None:
         assert [bar["close"] for bar in payload["data"]] == [50.5, 51.25]
 
 
+@pytest.mark.db
 def test_feature_engineering_uses_ingested_market_data() -> None:
     app = create_app(Settings(enable_trading=False))
     with TestClient(app) as client:
@@ -134,6 +137,7 @@ def test_feature_engineering_uses_ingested_market_data() -> None:
         assert [row["close"] for row in payload["rows"]] == [50.5, 51.25]
 
 
+@pytest.mark.db
 def test_strategy_generation_uses_ingested_market_data() -> None:
     app = create_app(Settings(enable_trading=False))
     with TestClient(app) as client:
@@ -199,6 +203,7 @@ def test_backtesting_api_endpoints_work() -> None:
         assert "total_return" in payload["metrics"]
 
 
+@pytest.mark.db
 def test_registered_model_backtest_rejects_missing_active_model() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
@@ -354,6 +359,7 @@ def test_monitoring_api_overview_endpoint_works() -> None:
         assert payload["model"]["status"] == "unavailable"
 
 
+@pytest.mark.db
 def test_paper_trading_order_api_endpoints_work() -> None:
     app = create_app(Settings(app_env="test", enable_trading=True))
     with TestClient(app) as client:
@@ -658,6 +664,7 @@ def test_market_data_validation_endpoint_works() -> None:
         assert custom_payload["outlier_check_enabled"] is True
 
 
+@pytest.mark.db
 def test_market_data_ingest_endpoint_works() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
@@ -753,6 +760,7 @@ def test_market_data_ingest_rejects_duplicate_timestamps_in_one_batch() -> None:
         assert "duplicate timestamps" in str(response.json()["detail"]).lower()
 
 
+@pytest.mark.db
 def test_market_data_ingest_upserts_duplicate_timestamps() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
@@ -795,6 +803,7 @@ def test_market_data_ingest_upserts_duplicate_timestamps() -> None:
         assert validation_response.json()["valid"] is True
 
 
+@pytest.mark.db
 def test_market_data_store_retrieval_endpoint_works() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
@@ -831,6 +840,7 @@ def test_market_data_store_retrieval_endpoint_works() -> None:
         assert payload["data"][0]["close"] > 0
 
 
+@pytest.mark.db
 def test_market_data_history_sorts_out_of_order_ingestion() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:

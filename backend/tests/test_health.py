@@ -20,10 +20,16 @@ class FakeDatabase:
     def connect(self) -> FakeConnection:
         return FakeConnection()
 
+    async def dispose(self) -> None:
+        return None
+
 
 class FakeRedis:
     async def ping(self) -> bool:
         return True
+
+    async def aclose(self) -> None:
+        return None
 
 
 async def get_client(app: FastAPI) -> httpx.AsyncClient:
@@ -91,3 +97,18 @@ async def test_readiness_returns_unavailable_when_redis_is_down(app: FastAPI) ->
         },
     }
     assert "private connection details" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_readiness_returns_unavailable_when_postgres_refuses_connections() -> None:
+    # The test settings point PostgreSQL at a closed local port; asyncpg reports the
+    # refused connection as OSError rather than a SQLAlchemy error.
+    application = create_app(Settings())
+    async with application.router.lifespan_context(application):
+        application.state.redis_client = FakeRedis()
+        async with await get_client(application) as client:
+            response = await client.get("/health/ready")
+
+    assert response.status_code == 503
+    assert response.json()["checks"]["database"] == "unavailable"
+    assert response.json()["checks"]["redis"] == "ok"

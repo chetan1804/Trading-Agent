@@ -37,6 +37,10 @@ where = ["backend"]
 asyncio_mode = "auto"
 pythonpath = ["backend"]
 testpaths = ["backend/tests"]
+addopts = "--strict-markers"
+markers = [
+    "db: needs PostgreSQL through TEST_DATABASE_URL; skipped without it (make test-db)",
+]
 
 [tool.ruff]
 line-length = 100
