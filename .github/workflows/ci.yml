@@ -95,6 +95,9 @@ jobs:
       - name: Check frontend dependencies for known vulnerabilities
         run: cd frontend && npm audit --audit-level=high
 
+      - name: Run frontend tests
+        run: cd frontend && npm test
+
       - name: Build frontend
         run: cd frontend && npm run build
 

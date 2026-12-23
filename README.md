@@ -54,6 +54,12 @@ make lint
 
 `make test` needs no PostgreSQL or Redis: the tests use the in-memory test mode and fakes, and point the database and Redis addresses at a closed port, so they cannot reach a real database by accident. Tests marked `db` store data in PostgreSQL and are skipped unless `TEST_DATABASE_URL` is set. `make test-db` runs them against the Compose PostgreSQL (`docker compose up -d postgres`). It creates and migrates a separate `trading_test` database, and empties its tables before each test so tests cannot affect each other. The URL must name a database with `test` in its name. CI runs both sets in separate jobs.
 
+The dashboard has its own tests, which use Vitest with Testing Library and a fake API, so no backend is needed. Run them with `cd frontend && npm test`, or `npm run test:watch` while editing. The dashboard code is in `frontend/src`:
+- `api/`: response types and the fetch client that adds the API key;
+- `lib/`: formatting, and building the request for backtests and research;
+- `hooks/`: dashboard data, the API key and the active section;
+- `components/` and `sections/`: the page itself.
+
 `GET /health` checks API liveness. `GET /health/ready` checks PostgreSQL, Redis, market-data access (persisted bars with synthetic fallback), the paper broker adapter, and model-service configuration; it returns 503 when any required check is unavailable. `GET /api/deployment/status` also reports those service states plus the configured environment and broker/trading modes, with `status` set to `degraded` when a required dependency or adapter is unavailable.
 
 ## Deployment

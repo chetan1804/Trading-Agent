@@ -1,0 +1,102 @@
+export type BacktestForm = {
+  mode: "single" | "walk_forward";
+  symbol: string;
+  strategy: string;
+  bars: string;
+  capital: string;
+  commission: string;
+  slippage: string;
+  spread: string;
+  stopLoss: string;
+  takeProfit: string;
+  modelType: string;
+  modelVersion: string;
+  buyThreshold: string;
+  sellThreshold: string;
+  trainingWindow: string;
+  validationWindow: string;
+  testWindow: string;
+  stepSize: string;
+  start: string;
+  end: string;
+};
+
+export const DEFAULT_BACKTEST_FORM: BacktestForm = {
+  mode: "single",
+  symbol: "RELIANCE.NS",
+  strategy: "moving_average",
+  bars: "120",
+  capital: "100000",
+  commission: "0.001",
+  slippage: "5",
+  spread: "2",
+  stopLoss: "",
+  takeProfit: "",
+  modelType: "logistic_regression",
+  modelVersion: "",
+  buyThreshold: "0.65",
+  sellThreshold: "0.35",
+  trainingWindow: "60",
+  validationWindow: "20",
+  testWindow: "20",
+  stepSize: "20",
+  start: "",
+  end: "",
+};
+
+export function usesProbabilityThresholds(form: BacktestForm) {
+  return (
+    (form.mode === "single" && form.strategy === "registered_model") ||
+    (form.mode === "walk_forward" && form.strategy === "ml_probability")
+  );
+}
+
+export function thresholdsInvalid(form: BacktestForm) {
+  return usesProbabilityThresholds(form) && Number(form.sellThreshold) >= Number(form.buyThreshold);
+}
+
+/** The API path and query string for a backtest run with these settings. */
+export function backtestRequestPath(form: BacktestForm) {
+  const params = new URLSearchParams({
+    symbol: form.symbol.trim(),
+    strategy_id: form.strategy,
+    limit: form.bars,
+    initial_cash: form.capital,
+  });
+  if (form.stopLoss) params.set("stop_loss_fraction", form.stopLoss);
+  if (form.takeProfit) params.set("take_profit_fraction", form.takeProfit);
+  let endpoint = "/api/backtests/run";
+  if (form.mode === "walk_forward") {
+    endpoint = "/api/backtests/walk-forward";
+    params.set("training_window", form.trainingWindow);
+    params.set("validation_window", form.validationWindow);
+    params.set("test_window", form.testWindow);
+    params.set("step_size", form.stepSize);
+    if (form.strategy === "ml_probability") {
+      params.set("model_type", form.modelType);
+      params.set("buy_threshold", form.buyThreshold);
+      params.set("sell_threshold", form.sellThreshold);
+    }
+  } else {
+    params.set("commission_rate", form.commission);
+    params.set("slippage_bps", form.slippage);
+    params.set("spread_bps", form.spread);
+    if (form.strategy === "registered_model") {
+      if (form.modelVersion.trim()) params.set("model_version", form.modelVersion.trim());
+      params.set("buy_threshold", form.buyThreshold);
+      params.set("sell_threshold", form.sellThreshold);
+    }
+    if (form.start) params.set("start_date", form.start);
+    if (form.end) params.set("end_date", form.end);
+  }
+  return `${endpoint}?${params.toString()}`;
+}
+
+/** Walk-forward runs support only these strategies; anything else falls back to moving average. */
+export function withMode(form: BacktestForm, mode: BacktestForm["mode"]): BacktestForm {
+  const strategy =
+    mode === "walk_forward" && form.strategy !== "moving_average" && form.strategy !== "ml_probability"
+      ? "moving_average"
+      : form.strategy;
+  return { ...form, mode, strategy };
+}

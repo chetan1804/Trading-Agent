@@ -1,0 +1,140 @@
+export type DashboardPayload = {
+  status: string;
+  portfolio?: {
+    cash?: number;
+    positions?: Record<string, number>;
+    last_prices?: Record<string, number>;
+    realized_pnl?: number;
+    unrealized_pnl?: number;
+    net_pnl?: number;
+    total_value?: number;
+    exposure?: number;
+  };
+  performance?: {
+    total_return?: number;
+    realized_pnl?: number;
+    unrealized_pnl?: number;
+    final_equity?: number;
+    win_rate?: number | null;
+    profit_factor?: number | null;
+  };
+  execution?: {
+    open_orders?: number;
+    filled_orders?: number;
+    stale_orders?: number;
+    avg_fill_slippage_bps?: Record<string, number>;
+    recent_fills?: {
+      execution_id: string;
+      order_id: string;
+      symbol: string;
+      side: string;
+      quantity: number;
+      price: number;
+      fees: number;
+      slippage_bps: number;
+      executed_at: string;
+    }[];
+  };
+  risk?: {
+    status: string;
+    new_exposure_allowed: boolean;
+    daily_pnl: number;
+    daily_pnl_basis: string;
+    daily_loss_fraction: number;
+    max_daily_loss_fraction: number;
+    drawdown_fraction: number;
+    max_drawdown_fraction: number;
+    exposure: number;
+    exposure_fraction: number;
+    max_portfolio_exposure_fraction: number;
+    pending_buy_cost: number;
+    open_positions: number;
+    pending_buy_positions: number;
+    max_open_positions: number;
+    reasons: string[];
+  };
+};
+
+export type ResearchReport = {
+  symbol: string;
+  provider: string;
+  summary: string;
+  risks: string[];
+  highlights: string[];
+};
+
+export type AgentReport = {
+  symbol: string;
+  status: string;
+  objective: string;
+  plan: string[];
+  actions: string[];
+  sentiment: { sentiment: string; score: number; headline_count: number };
+  research_context: { answer: string; citations: string[]; sources: { source_id: string; excerpt: string; relevance_score: number }[] };
+  risks_and_uncertainties: string[];
+};
+
+export type MonitoringPayload = {
+  status: string;
+  alerts: string[];
+  model?: {
+    status?: string;
+    reason?: string;
+    model_version?: string;
+    observation_count?: number;
+    labeled_count?: number;
+    accuracy?: number | null;
+    feature_drift?: Record<string, number> | null;
+  };
+};
+
+export type SingleBacktestPayload = {
+  symbol: string;
+  strategy_id: string;
+  data_source: string;
+  initial_cash: number;
+  ending_equity: number;
+  trade_count: number;
+  metrics: Record<string, number | null>;
+  comparison: Record<string, Record<string, number | null>>;
+  equity_curve: { timestamp: string; equity: number; drawdown: number }[];
+  trades: { entry_time: string; exit_time: string; quantity: number; entry_price: number; exit_price: number; pnl: number; holding_bars: number; exit_reason: string }[];
+};
+
+export type WalkForwardBacktestPayload = {
+  symbol: string;
+  strategy_id: string;
+  model_type: string | null;
+  data_source: string;
+  fold_count: number;
+  summary: Record<string, {
+    folds: number;
+    mean_return: number;
+    median_return: number;
+    profitable_folds: number;
+    profitable_fold_rate: number;
+    worst_drawdown: number;
+    mean_sharpe_ratio: number;
+  }>;
+  folds: {
+    fold: number;
+    training_start: string;
+    training_end: string;
+    validation_start: string;
+    validation_end: string;
+    test_start: string;
+    test_end: string;
+    metrics: Record<string, number | null>;
+    comparison: Record<string, Record<string, number | null>>;
+  }[];
+};
+
+export type BacktestPayload = SingleBacktestPayload | WalkForwardBacktestPayload;
+
+export type BackgroundJob = {
+  id: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  payload: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: string;
+};
