@@ -16,7 +16,10 @@ from fastapi import (
 from pydantic import BaseModel, Field, model_validator
 from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.data.validation import validate_ohlcv
+from trading.market.holidays import HOLIDAYS_KNOWN_FROM, HOLIDAYS_KNOWN_THROUGH
+from trading.market.trading_calendar import market_status
 
+from app.api.symbols import SymbolParam
 from app.core.security import require_api_key
 from app.repositories.market_data import MarketDataRepository
 
@@ -72,7 +75,7 @@ router = APIRouter(prefix="/api", tags=["market-data"])
 @router.websocket("/market-data/stream")
 async def market_data_stream(
     websocket: WebSocket,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     max_updates: int = Query(default=10, ge=1, le=60),
     interval_ms: int = Query(default=1000, ge=100, le=60000),
 ) -> None:
@@ -116,8 +119,35 @@ async def market_data_stream(
         return
 
 
+@router.get("/market-data/calendar")
+async def market_calendar(at: datetime | None = None) -> dict[str, object]:
+    """NSE/BSE equity session status at a moment (default: now), in IST."""
+    if at is not None and at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="at must include a timezone offset")
+    status = market_status(at or datetime.now(UTC))
+    today = status.today
+    return {
+        "at": status.at.isoformat(),
+        "timezone": "IST (UTC+05:30)",
+        "is_open": status.is_open,
+        "date": today.day.isoformat(),
+        "is_trading_day": today.is_trading_day,
+        "closed_reason": today.closed_reason,
+        "holiday_name": today.holiday_name,
+        "session_open": status.session_open.isoformat() if status.session_open else None,
+        "session_close": status.session_close.isoformat() if status.session_close else None,
+        "next_open": status.next_open.isoformat(),
+        "last_completed_session": status.last_completed_session.isoformat(),
+        "holidays_known": today.holidays_known,
+        "holidays_known_from": HOLIDAYS_KNOWN_FROM.isoformat(),
+        "holidays_known_through": HOLIDAYS_KNOWN_THROUGH.isoformat(),
+    }
+
+
 @router.get("/market-data/quote")
-async def market_data_quote(request: Request, symbol: str = "RELIANCE.NS") -> dict[str, object]:
+async def market_data_quote(
+    request: Request, symbol: SymbolParam = "RELIANCE.NS"
+) -> dict[str, object]:
     symbol_upper = symbol.upper()
     store = getattr(request.app.state, "market_data_store", {})
     stored_bars = store.get(symbol_upper, [])
@@ -143,7 +173,7 @@ async def market_data_quote(request: Request, symbol: str = "RELIANCE.NS") -> di
 @router.get("/market-data/history")
 async def market_data_history(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=500),
 ) -> dict[str, object]:
     symbol_upper = symbol.upper()
@@ -177,7 +207,7 @@ async def market_data_history(
 
 @router.get("/market-data/news")
 async def market_data_news(
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=5, ge=1, le=10),
 ) -> dict[str, object]:
     items = _headline_batch(symbol=symbol, limit=limit)
@@ -191,7 +221,7 @@ async def market_data_news(
 @router.get("/market-data/validate")
 async def market_data_validate(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=500),
     expected_interval: str | None = Query(default=None, min_length=1, max_length=32),
     max_abs_close_return: float | None = Query(default=1.0, gt=0),
@@ -267,7 +297,7 @@ class OHLCVBar(BaseModel):
 
 
 class MarketDataIngestRequest(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=32)
+    symbol: SymbolParam
     bars: list[OHLCVBar] = Field(default_factory=list, max_length=10_000)
 
     @model_validator(mode="after")
@@ -335,7 +365,7 @@ async def market_data_ingest(
 @router.get("/market-data/stored")
 async def market_data_stored(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=50, ge=1, le=500),
 ) -> dict[str, object]:
     store = getattr(request.app.state, "market_data_store", {})

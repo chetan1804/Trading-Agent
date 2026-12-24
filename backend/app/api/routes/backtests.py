@@ -23,6 +23,7 @@ from trading.strategies.buy_hold import BuyAndHoldStrategy
 from trading.strategies.ml_strategy import MLProbabilityStrategy
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 
+from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
 from app.repositories.models import ModelRegistryRepository
 
@@ -89,7 +90,7 @@ def _run_with_metrics(
 @router.get("/backtests/run")
 async def run_backtest(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     strategy_id: Literal["moving_average", "buy_and_hold", "registered_model"] = "moving_average",
     model_version: str | None = None,
     buy_threshold: float = Query(default=0.65, gt=0, le=1),
@@ -234,7 +235,7 @@ async def run_backtest(
 @router.get("/backtests/walk-forward")
 async def walk_forward_backtest(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=1000, ge=3, le=10000),
     training_window: int = Query(default=252, ge=1),
     validation_window: int = Query(default=63, ge=1),

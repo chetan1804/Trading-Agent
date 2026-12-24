@@ -33,11 +33,23 @@ export async function apiFetch(path: string, init: RequestInit = {}) {
   return response;
 }
 
+type ApiDetail = string | { msg?: string }[] | undefined;
+
+/** The API's error text: a plain detail, or the messages of a validation error list. */
+function detailMessage(detail: ApiDetail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => item?.msg).filter(Boolean);
+    if (messages.length) return messages.join("; ");
+  }
+  return undefined;
+}
+
 /** Throws with the API's `detail` message, or the status code, unless the response is OK. */
 export async function ensureOk(response: Response, useDetail = true) {
   if (response.ok) return;
   const detail = useDetail
-    ? ((await response.json().catch(() => ({}))) as { detail?: string }).detail
+    ? detailMessage(((await response.json().catch(() => ({}))) as { detail?: ApiDetail }).detail)
     : undefined;
   throw new Error(detail ?? `API returned ${response.status}`);
 }

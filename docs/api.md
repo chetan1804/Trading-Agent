@@ -17,6 +17,7 @@ Health routes are outside the `/api` rate limiter.
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
+| `GET` | `/api/market-data/calendar` | NSE/BSE equity session status in IST: open or closed, weekend or holiday name, session times, next open, and the last completed session. Query: `at` (optional, timezone-aware; default now). Reports `holidays_known` and the known holiday range. | Key when enabled |
 | `GET` | `/api/market-data/quote` | Latest cached or synthetic quote; response `data_source` identifies which. Query: `symbol` (default `RELIANCE.NS`). | Key when enabled |
 | `GET` | `/api/market-data/history` | Recent cached or synthetic OHLCV bars; response `data_source` identifies which. Query: `symbol`, `limit` (1–500, default 20). | Key when enabled |
 | `GET` | `/api/market-data/news` | Deterministic sample headlines. Query: `symbol`, `limit` (1–10, default 5). | Key when enabled |

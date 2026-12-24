@@ -8,6 +8,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from trading.risk.manager import AccountRiskState, RiskManager, TradeProposal
 
+from app.api.symbols import SymbolParam
+
 router = APIRouter(prefix="/api", tags=["risk"])
 
 
@@ -30,18 +32,13 @@ class AccountStateRequest(BaseModel):
 
 class RiskEvaluationRequest(BaseModel):
     enabled: bool = False
-    symbol: str = Field(..., min_length=1, max_length=32)
+    symbol: SymbolParam
     side: Literal["BUY", "SELL"]
     entry_price: float = Field(..., gt=0, allow_inf_nan=False)
     timestamp: datetime | None = None
     stop_loss_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     reduce_quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     account: AccountStateRequest
-
-    @field_validator("symbol", mode="before")
-    @classmethod
-    def normalize_symbol(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
 
     @field_validator("side", mode="before")
     @classmethod

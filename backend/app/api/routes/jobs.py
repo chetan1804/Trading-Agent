@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from trading.jobs.service import execute_job
 
+from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
 
 router = APIRouter(prefix="/api", tags=["jobs"])
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/api", tags=["jobs"])
 
 class JobRequest(BaseModel):
     type: Literal["ai_research", "backtest"]
-    symbol: str = Field(default="RELIANCE.NS", min_length=1, max_length=32)
+    symbol: SymbolParam = "RELIANCE.NS"
     market_snapshot: dict[str, object] = Field(default_factory=dict)
     news: list[str] = Field(default_factory=list, max_length=100)
     documents: list[str] = Field(default_factory=list, max_length=100)

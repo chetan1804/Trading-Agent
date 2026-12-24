@@ -12,6 +12,7 @@ from trading.risk.manager import TradeProposal
 from trading.strategies.base import TradingSignal
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 
+from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
 from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_broker_transaction
 from app.core.security import require_api_key
@@ -22,7 +23,7 @@ router = APIRouter(prefix="/api", tags=["strategies"])
 
 
 class StrategyRunRequest(BaseModel):
-    symbol: str = Field(default="RELIANCE.NS", min_length=1, max_length=32)
+    symbol: SymbolParam = "RELIANCE.NS"
     stop_loss_fraction: float = Field(default=0.02, gt=0, lt=1)
 
 
@@ -48,7 +49,7 @@ async def _get_decision(request: Request, decision_id: str) -> dict[str, object]
 @router.get("/strategies/generate")
 async def generate_strategy_signals(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=200),
 ) -> dict[str, object]:
     store = getattr(request.app.state, "market_data_store", {})

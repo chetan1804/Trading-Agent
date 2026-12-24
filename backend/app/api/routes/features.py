@@ -3,13 +3,15 @@ from fastapi import APIRouter, Query, Request
 from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
 
+from app.api.symbols import SymbolParam
+
 router = APIRouter(prefix="/api", tags=["features"])
 
 
 @router.get("/features/engineer")
 async def engineer_feature_snapshot(
     request: Request,
-    symbol: str = "RELIANCE.NS",
+    symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=200),
 ) -> dict[str, object]:
     store = getattr(request.app.state, "market_data_store", {})

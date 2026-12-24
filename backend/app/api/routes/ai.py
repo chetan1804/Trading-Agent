@@ -4,11 +4,13 @@ from trading.ai.rag import RAGResearchAssistant
 from trading.ai.research import MarketResearchAssistant
 from trading.ai.sentiment import SentimentAnalyzer
 
+from app.api.symbols import SymbolParam
+
 router = APIRouter(prefix="/api", tags=["ai"])
 
 
 class AIResearchRequest(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=32)
+    symbol: SymbolParam
     market_snapshot: dict[str, object] = Field(default_factory=dict)
     news: list[str] = Field(default_factory=list, max_length=100)
     documents: list[str] = Field(default_factory=list, max_length=100)
@@ -26,7 +28,7 @@ class RAGRequest(BaseModel):
 
 
 class SentimentRequest(BaseModel):
-    symbol: str = Field(..., min_length=1)
+    symbol: SymbolParam
     headlines: list[str] = Field(default_factory=list)
 
 

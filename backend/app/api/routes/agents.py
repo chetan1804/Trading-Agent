@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from trading.agents.orchestrator import MarketAgent
 from trading.features.feature_pipeline import engineer_features
 
+from app.api.symbols import SymbolParam
 from app.repositories.news import NewsRepository
 
 router = APIRouter(prefix="/api", tags=["agents"])
@@ -15,7 +16,7 @@ class AgentSource(BaseModel):
 
 
 class AgentRunRequest(BaseModel):
-    symbol: str = Field(..., min_length=1)
+    symbol: SymbolParam
     objective: str = Field(..., min_length=1)
     market_snapshot: dict[str, object] = Field(default_factory=dict)
     news: list[str] = Field(default_factory=list, max_length=100)

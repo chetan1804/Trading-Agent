@@ -8,6 +8,7 @@ from trading.broker.order import Execution, Order
 from trading.broker.paper_broker import FillBlockedByRisk, PaperBroker
 from trading.portfolio.manager import PortfolioManager
 
+from app.api.symbols import SymbolParam
 from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_broker_transaction
 from app.core.security import require_api_key
 from app.repositories.paper_equity import PaperEquityRepository
@@ -102,7 +103,7 @@ async def _save_market_update(
 
 
 class PaperTradeRequest(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=32)
+    symbol: SymbolParam
     side: str = Field(..., pattern="^(BUY|SELL)$")
     quantity: float = Field(..., gt=0, allow_inf_nan=False)
     order_type: str = Field(default="MARKET", pattern="^(MARKET|LIMIT|STOP)$")
@@ -121,7 +122,7 @@ class PaperFillRequest(BaseModel):
 
 
 class PaperMarketBarRequest(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=32)
+    symbol: SymbolParam
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     open: float = Field(..., gt=0, allow_inf_nan=False)
     high: float = Field(..., gt=0, allow_inf_nan=False)

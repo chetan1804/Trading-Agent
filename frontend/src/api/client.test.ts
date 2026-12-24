@@ -43,4 +43,12 @@ describe("ensureOk", () => {
     await expect(ensureOk(new Response("not json", { status: 500 }))).rejects.toThrow("API returned 500");
     await expect(ensureOk(new Response("{}", { status: 200 }))).resolves.toBeUndefined();
   });
+
+  it("joins the messages of a validation error list", async () => {
+    const invalid = new Response(
+      JSON.stringify({ detail: [{ loc: ["query", "symbol"], msg: "Value error, symbol 'TCS.XX' has an unknown exchange suffix" }] }),
+      { status: 422 },
+    );
+    await expect(ensureOk(invalid)).rejects.toThrow("symbol 'TCS.XX' has an unknown exchange suffix");
+  });
 });

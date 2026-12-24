@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from trading.ai.news_pipeline import process_article
 
+from app.api.symbols import SymbolParam
 from app.core.security import require_api_key
 from app.repositories.news import NewsRepository
 
@@ -11,7 +12,7 @@ router = APIRouter(prefix="/api", tags=["news"])
 
 
 class NewsArticleInput(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=32)
+    symbol: SymbolParam
     source: str = Field(..., min_length=1, max_length=128)
     headline: str = Field(..., min_length=1, max_length=2000)
     published_at: datetime
@@ -53,7 +54,7 @@ async def ingest_news(
 @router.get("/news")
 async def list_news(
     request: Request,
-    symbol: str = Query(..., min_length=1, max_length=32),
+    symbol: SymbolParam,
     limit: int = Query(default=20, ge=1, le=200),
 ) -> dict[str, object]:
     session_factory = getattr(request.app.state, "database_session_factory", None)
