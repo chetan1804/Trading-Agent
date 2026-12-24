@@ -3,11 +3,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from trading.data.providers.base import MarketQuote
+from trading.data.providers.base import MarketDataNotFoundError, MarketQuote
 
-
-class MarketDataNotFoundError(LookupError):
-    """Raised when a provider has no observations for the requested symbol."""
+__all__ = ["CsvMarketDataProvider", "MarketDataNotFoundError"]
 
 
 class CsvMarketDataProvider:

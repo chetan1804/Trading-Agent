@@ -6,6 +6,18 @@ from typing import Protocol
 import pandas as pd
 
 
+class MarketDataError(Exception):
+    """A provider could not return usable market data."""
+
+
+class MarketDataNotFoundError(MarketDataError, LookupError):
+    """Raised when a provider has no observations for the requested symbol."""
+
+
+class MarketDataUnavailableError(MarketDataError):
+    """Raised when the data source cannot be reached or keeps failing; retry later."""
+
+
 @dataclass(frozen=True)
 class MarketQuote:
     symbol: str
