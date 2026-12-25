@@ -23,11 +23,11 @@ async def test_run_cpu_bound_returns_results_and_raises_errors() -> None:
 @pytest.mark.parametrize(
     ("target", "name", "method", "path", "body"),
     [
-        (backtests, "_run_with_metrics", "GET", "/api/backtests/run", None),
-        (backtests, "run_walk_forward", "GET", "/api/backtests/walk-forward", None),
-        (strategies, "engineer_features", "GET", "/api/strategies/generate", None),
+        (backtests, "_run_with_metrics", "GET", "/api/backtests/run?synthetic=true", None),
+        (backtests, "run_walk_forward", "GET", "/api/backtests/walk-forward?synthetic=true", None),
+        (strategies, "engineer_features", "GET", "/api/strategies/generate?synthetic=true", None),
         (SignalModelTrainer, "train_with_artifact", "POST", "/api/ml/train", TRAINING),
-        (jobs, "execute_job", "POST", "/api/jobs", {"type": "backtest"}),
+        (jobs, "execute_job", "POST", "/api/jobs", {"type": "backtest", "synthetic": True}),
     ],
 )
 async def test_api_answers_while_a_calculation_is_running(

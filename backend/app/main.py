@@ -174,6 +174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.market_data_store: dict[str, list[dict[str, object]]] = {}
     application.state.job_store = InMemoryJobStore()
     application.state.market_data_provider_factory = YahooFinanceProvider
+    application.state.clock = lambda: datetime.now(UTC)
     application.state.strategy_decisions: dict[str, dict[str, object]] = {}
     application.state.paper_order_lock = asyncio.Lock()
     application.state.audit_events = []

@@ -1,11 +1,9 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 
-import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from trading.broker.order import Order
-from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
 from trading.portfolio.manager import PortfolioManager
 from trading.risk.manager import TradeProposal
@@ -18,6 +16,7 @@ from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_brok
 from app.core.security import require_api_key
 from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.strategy_decisions import StrategyDecisionRepository
+from app.services.market_bars import current_time, load_bars, stored_bars
 
 router = APIRouter(prefix="/api", tags=["strategies"])
 
@@ -51,27 +50,21 @@ async def generate_strategy_signals(
     request: Request,
     symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=200),
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
-    store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = list(store.get(symbol.upper(), []))
+    market_bars = load_bars(
+        request.app.state, symbol.upper(), synthetic=synthetic, synthetic_periods=max(limit, 50)
+    )
     strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
 
     def calculate_signals() -> list[TradingSignal]:
-        if stored_bars:
-            market_data = pd.DataFrame(stored_bars)
-            market_data["symbol"] = symbol.upper()
-        else:
-            market_data = generate_synthetic_ohlcv(
-                symbol=symbol,
-                periods=max(limit, 50),
-                seed=7,
-            )
-        return strategy.generate_signals(engineer_features(market_data))
+        return strategy.generate_signals(engineer_features(market_bars.frame()))
 
     latest = (await run_cpu_bound(calculate_signals))[-limit:]
 
     return {
         "symbol": symbol.upper(),
+        **market_bars.labels(current_time(request.app.state)),
         "count": int(len(latest)),
         "strategy_id": strategy.strategy_id,
         "signals": [
@@ -96,16 +89,16 @@ async def run_strategy(
     symbol = payload.symbol.strip().upper()
     if not symbol:
         raise HTTPException(status_code=422, detail="symbol cannot be blank")
-    store = getattr(request.app.state, "market_data_store", {})
-    bars = list(store.get(symbol, []))
-    if not bars:
-        raise HTTPException(status_code=422, detail="ingest market data before running a strategy")
+    market_bars = stored_bars(request.app.state, symbol)
+    if market_bars is None:
+        raise HTTPException(
+            status_code=422, detail="sync or ingest market data before running a strategy"
+        )
 
     strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
 
     def evaluate_latest_close() -> tuple[TradingSignal, float]:
-        market_data = pd.DataFrame(bars)
-        market_data["symbol"] = symbol
+        market_data = market_bars.frame()
         signals = strategy.generate_signals(engineer_features(market_data))
         return signals[-1], float(market_data.sort_values("timestamp").iloc[-1]["close"])
 

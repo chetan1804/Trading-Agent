@@ -123,7 +123,9 @@ def test_calendar_endpoint_reports_the_session() -> None:
 
 def test_endpoints_normalize_and_check_symbols() -> None:
     with TestClient(create_app(Settings(enable_trading=False))) as client:
-        quote = client.get("/api/market-data/quote", params={"symbol": " tcs.ns "})
+        quote = client.get(
+            "/api/market-data/quote", params={"symbol": " tcs.ns ", "synthetic": "true"}
+        )
         bad_query = client.get("/api/market-data/quote", params={"symbol": "TCS.XX"})
         bad_body = client.post("/api/ai/research", json={"symbol": "RELIANCE NS"})
         good_body = client.post("/api/ai/research", json={"symbol": "m&m.bo"})

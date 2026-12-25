@@ -19,6 +19,8 @@ export type BacktestForm = {
   stepSize: string;
   start: string;
   end: string;
+  /** Run on illustrative synthetic bars instead of stored market data. */
+  synthetic: boolean;
 };
 
 export const DEFAULT_BACKTEST_FORM: BacktestForm = {
@@ -42,6 +44,7 @@ export const DEFAULT_BACKTEST_FORM: BacktestForm = {
   stepSize: "20",
   start: "",
   end: "",
+  synthetic: false,
 };
 
 export function usesProbabilityThresholds(form: BacktestForm) {
@@ -65,6 +68,7 @@ export function backtestRequestPath(form: BacktestForm) {
   });
   if (form.stopLoss) params.set("stop_loss_fraction", form.stopLoss);
   if (form.takeProfit) params.set("take_profit_fraction", form.takeProfit);
+  if (form.synthetic) params.set("synthetic", "true");
   let endpoint = "/api/backtests/run";
   if (form.mode === "walk_forward") {
     endpoint = "/api/backtests/walk-forward";

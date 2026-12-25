@@ -9,7 +9,7 @@ All routes below are relative to the base URL. Paths beginning with `/api` are s
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
 | `GET` | `/health` | Liveness check; returns `{"status":"ok"}`. | Public |
-| `GET` | `/health/ready` | Checks PostgreSQL, Redis, market-data access (stored bars with synthetic fallback), the paper broker adapter, and model-service configuration; returns 503 if any check is unavailable. | Public |
+| `GET` | `/health/ready` | Checks PostgreSQL, Redis, market-data access (the stored-bar cache), the paper broker adapter, and model-service configuration; returns 503 if any check is unavailable. | Public |
 
 Health routes are outside the `/api` rate limiter.
 
@@ -18,23 +18,30 @@ Health routes are outside the `/api` rate limiter.
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
 | `GET` | `/api/market-data/calendar` | NSE/BSE equity session status in IST: open or closed, weekend or holiday name, session times, next open, and the last completed session. Query: `at` (optional, timezone-aware; default now). Reports `holidays_known` and the known holiday range. | Key when enabled |
-| `GET` | `/api/market-data/quote` | Latest cached or synthetic quote; response `data_source` identifies which. Query: `symbol` (default `RELIANCE.NS`). | Key when enabled |
-| `GET` | `/api/market-data/history` | Recent cached or synthetic OHLCV bars; response `data_source` identifies which. Query: `symbol`, `limit` (1–500, default 20). | Key when enabled |
+| `GET` | `/api/market-data/status` | What is stored for a symbol: `stored`, `bar_count`, `first_bar_at`, `data_source`, `delayed` and `freshness`. Never synthetic and never 404. Query: `symbol`. | Key when enabled |
+| `GET` | `/api/market-data/quote` | The latest stored daily bar (delayed end-of-day data, not a live quote). Query: `symbol` (default `RELIANCE.NS`), `synthetic`. | Key when enabled |
+| `GET` | `/api/market-data/history` | Recent stored OHLCV bars, each with its `source`. Query: `symbol`, `limit` (1–500, default 20), `synthetic`. | Key when enabled |
 | `GET` | `/api/market-data/news` | Deterministic sample headlines. Query: `symbol`, `limit` (1–10, default 5). | Key when enabled |
-| `GET` | `/api/market-data/validate` | Validate cached or synthetic bars, with optional cadence and return-outlier checks; response `data_source` identifies the input. Query: `symbol`, `limit` (1–500, default 20), `expected_interval` (Pandas duration such as `1h` or `1D`), `max_abs_close_return` (positive fractional threshold, default 1.0), `check_outliers` (default true). | Key when enabled |
+| `GET` | `/api/market-data/validate` | Validate stored bars, with optional cadence and return-outlier checks. Query: `symbol`, `synthetic`, `limit` (1–500, default 20), `expected_interval` (Pandas duration such as `1h` or `1D`), `max_abs_close_return` (positive fractional threshold, default 1.0), `check_outliers` (default true). | Key when enabled |
 | `GET` | `/api/market-data/stored` | Cached bars currently available to this API process. Query: `symbol`, `limit` (1–500, default 50). | Key when enabled |
 | `WebSocket` | `/api/market-data/stream` | Read-only bounded stream of local quote snapshots. Query: `symbol`, `max_updates` (1–60, default 10), `interval_ms` (100–60000, default 1000). | Key when enabled |
 | `POST` | `/api/market-data/ingest` | Validate, persist, and cache up to 10,000 supplied OHLCV bars per request. | Key when enabled |
 | `POST` | `/api/market-data/sync` | Start a job that copies completed daily bars for 1–25 `.NS`/`.BO` symbols from Yahoo Finance into PostgreSQL, replacing each symbol's stored bars in the fetched window. Body: `symbols`, optional `start` and `end` (IST dates; default full history). Returns `202` with `job_id`; poll `GET /api/jobs/{job_id}` for per-symbol results. | Key when enabled |
-| `GET` | `/api/features/engineer` | Latest engineered feature rows. Query: `symbol`, `limit` (1–200, default 20). | Key when enabled |
+| `GET` | `/api/features/engineer` | Latest engineered feature rows from stored bars. Query: `symbol`, `limit` (1–200, default 20), `synthetic`. | Key when enabled |
 | `POST` | `/api/news/ingest` | Normalize supplied headlines, deduplicate them, score lexical sentiment, and persist the results. Accepts 1–500 articles. | Key when enabled |
 | `GET` | `/api/news` | Recent persisted headlines and sentiment. Query: required `symbol`, `limit` (1–200, default 20). | Key when enabled |
 
 Market-data bars use timestamps and `open`, `high`, `low`, `close`, and `volume`. Ingestion normalizes naive timestamps as UTC, validates OHLC constraints, rejects duplicate normalized timestamps within one batch, and upserts by symbol and timestamp across requests. PostgreSQL writes are split into batches of 1,000 rows and committed together. The `stored` endpoint returns the process cache; PostgreSQL is the durable store.
 
-Quote, history, and validation responses identify whether data came from ingested bars or the deterministic synthetic fallback. Do not treat synthetic fallback values as market observations.
+Every route that reads bars (quote, history, validate, stream, features, strategy signals, backtests) uses the bars stored for the symbol: synced from Yahoo Finance with `POST /api/market-data/sync`, or posted to the ingest endpoint. With nothing stored they return 404 saying how to get data; synthetic bars are used only when the request passes `synthetic=true`, and then even if bars are stored. Responses carry:
 
-The WebSocket stream at `/api/market-data/stream` replay-sends up to 60 recent local snapshots at a caller-selected interval. It sends ingested bars when available and otherwise sends explicitly labeled synthetic bars. It is bounded, read-only, and cannot submit or fill orders.
+- `data_source`: `yahoo`, `ingest`, several joined with `+` (for example `ingest+yahoo`), or `synthetic`.
+- `delayed`: `true` for stored bars, which are end-of-day data, never live prices; `false` for synthetic bars.
+- `freshness` (`null` for synthetic bars): `last_bar_at`, `last_bar_date` (IST), `last_completed_session`, `sessions_behind` and `stale`. A session counts as completed an hour after the 15:30 IST close, when a sync can first fetch it; weekends and known holidays are not counted as missed.
+
+Do not treat synthetic values as market observations.
+
+The WebSocket stream at `/api/market-data/stream` replay-sends up to 60 recent local snapshots at a caller-selected interval. It sends stored bars, labelled with `data_source` and `delayed`; with nothing stored it closes with code 4404 unless `synthetic=true` is passed. It is bounded, read-only, and cannot submit or fill orders.
 
 The validation endpoint reports structured `quality_issues` with severity and affected row counts. Set `expected_interval` to detect missing bars; `missing_intervals` counts the estimated absent intervals. `max_abs_close_return` flags close-to-close fractional moves above a chosen threshold (1.0 means 100%); set `check_outliers=false` to disable that check. Data-gap and outlier warnings do not make `valid` false, while data-quality errors do. For example, `/api/market-data/validate?symbol=RELIANCE.NS&expected_interval=1h&max_abs_close_return=0.25` checks one-hour gaps and flags moves above 25%.
 
@@ -65,11 +72,11 @@ Omit `X-API-Key` only when API authentication is disabled. Synthetic fallback da
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
-| `GET` | `/api/strategies/generate` | Generate moving-average signals from cached or synthetic bars. Query: `symbol`, `limit` (1–200, default 20). | Key when enabled |
-| `POST` | `/api/strategies/run` | Evaluate latest ingested bar, risk-check a signal, and record a decision or stage an unfilled paper order. | Key when enabled |
+| `GET` | `/api/strategies/generate` | Generate moving-average signals from stored bars. Query: `symbol`, `limit` (1–200, default 20), `synthetic`. | Key when enabled |
+| `POST` | `/api/strategies/run` | Evaluate the latest stored bar (never synthetic), risk-check a signal, and record a decision or stage an unfilled paper order. | Key when enabled |
 | `GET` | `/api/strategies/decisions` | Recent strategy decisions. Query: `limit` (1–200, default 50). | Key when enabled |
-| `GET` | `/api/backtests/run` | Single-window moving-average or Buy & Hold backtest and comparison. | Key when enabled |
-| `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation; supports moving-average and ML probability strategies. | Key when enabled |
+| `GET` | `/api/backtests/run` | Single-window moving-average or Buy & Hold backtest and comparison on stored bars (`synthetic=true` for sample bars). | Key when enabled |
+| `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation on stored bars (`synthetic=true` for sample bars); supports moving-average and ML probability strategies. | Key when enabled |
 | `POST` | `/api/risk/evaluate` | Evaluate a supplied proposal and account state against configured risk limits. | Key when enabled |
 
 Backtest parameters:
@@ -91,7 +98,7 @@ curl -G 'http://localhost:8001/api/backtests/walk-forward' \
   --data-urlencode 'model_type=logistic_regression'
 ```
 
-`POST /api/strategies/run` requires ingested bars. A typical body is `{"symbol":"RELIANCE.NS","stop_loss_fraction":0.02}`. An approved BUY still requires `ENABLE_TRADING=true`; this endpoint stages an unfilled paper order and does not fill it.
+`POST /api/strategies/run` requires stored bars. A typical body is `{"symbol":"RELIANCE.NS","stop_loss_fraction":0.02}`. An approved BUY still requires `ENABLE_TRADING=true`; this endpoint stages an unfilled paper order and does not fill it.
 
 For a single-window registered-model backtest, set `strategy_id=registered_model`. If `model_version` is omitted, the currently promoted active model is used. Otherwise the exact registered version is loaded. The requested bar frame must contain every registered feature name. This path never promotes a model or enables trading.
 
@@ -162,7 +169,7 @@ Market updates match existing orders only; they do not create orders. Bar timest
 | `POST` | `/api/ai/sentiment` | Rule-based sentiment summary of supplied headlines. | Key when enabled |
 | `POST` | `/api/ai/rag` | Chunked lexical retrieval with citations for supplied document excerpts or source objects. | Key when enabled |
 | `POST` | `/api/agents/run` | Deterministic research workflow returning supplied data, indicators, observations, risks, uncertainties, sources, and a non-binding analysis. | Key when enabled |
-| `POST` | `/api/jobs` | Queue a bounded `ai_research` or synthetic-data `backtest` background job. | Key when enabled |
+| `POST` | `/api/jobs` | Queue a bounded `ai_research` or synthetic-data `backtest` background job. The worker has no database access, so a `backtest` job needs `"synthetic": true`; use `GET /api/backtests/run` for stored bars. | Key when enabled |
 | `GET` | `/api/jobs/{job_id}` | Read queued, running, succeeded, or failed job status and result. | Key when enabled |
 | `GET` | `/api/audit-logs` | Recent write-request audit metadata. Query: `limit` (1–500, default 100). | Key when enabled |
 | `GET` | `/api/broker/status` | Configured broker mode and live-trading status. | Key when enabled |

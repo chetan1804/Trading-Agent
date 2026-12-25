@@ -6,6 +6,7 @@ from trading.features.feature_pipeline import engineer_features
 
 from app.api.symbols import SymbolParam
 from app.repositories.news import NewsRepository
+from app.services.market_bars import MarketBars, current_time, stored_bars
 
 router = APIRouter(prefix="/api", tags=["agents"])
 
@@ -29,11 +30,10 @@ async def run_agent(payload: AgentRunRequest, request: Request) -> dict[str, obj
     """Run research with explicit inputs, filling missing market/news context locally."""
     symbol = payload.symbol.strip().upper()
     snapshot: dict[str, object] = {}
-    store = getattr(request.app.state, "market_data_store", {})
-    bars = store.get(symbol, [])
-    if bars:
-        recent_bars = pd.DataFrame(bars[-300:])
-        recent_bars["symbol"] = symbol
+    market_bars = stored_bars(request.app.state, symbol)
+    bars = market_bars.records if market_bars is not None else []
+    if market_bars is not None:
+        recent_bars = MarketBars(symbol, market_bars.source, bars[-300:]).frame()
         timestamps = pd.to_datetime(recent_bars["timestamp"], utc=True).sort_values()
         interval_seconds = timestamps.diff().dt.total_seconds()
         typical_interval = interval_seconds[interval_seconds > 0].median()
@@ -106,6 +106,8 @@ async def run_agent(payload: AgentRunRequest, request: Request) -> dict[str, obj
         if bars
         else "unavailable"
     )
+    if market_bars is not None:
+        result["data_used"]["stored_bars"] = market_bars.labels(current_time(request.app.state))
     result["data_used"]["news_source"] = (
         "caller" if payload.news else "stored_news" if headlines else "unavailable"
     )

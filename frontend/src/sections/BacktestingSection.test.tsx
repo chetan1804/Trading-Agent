@@ -42,8 +42,44 @@ describe("BacktestingSection", () => {
     expect(screen.getByText("1.23")).toBeInTheDocument();
     expect(screen.getByText("Buy & hold 3.00%")).toBeInTheDocument();
     expect(screen.getByText("take profit")).toBeInTheDocument();
-    expect(screen.getByText(/Synthetic sample data/)).toBeInTheDocument();
-    expect(String(fetchMock.mock.calls[0][0])).toContain("symbol=RELIANCE.NS");
+    expect(screen.getByText(/Synthetic sample data is illustrative/)).toBeInTheDocument();
+    const backtestCall = fetchMock.mock.calls.find(([input]) => String(input).startsWith("/api/backtests/run"));
+    expect(String(backtestCall?.[0])).toContain("symbol=RELIANCE.NS");
+    expect(String(backtestCall?.[0])).not.toContain("synthetic");
+  });
+
+  it("labels stored bars as delayed and warns when they are stale", async () => {
+    const user = userEvent.setup();
+    fakeApi({
+      "/api/backtests/run": {
+        body: {
+          ...result,
+          data_source: "yahoo",
+          delayed: true,
+          freshness: { last_bar_at: "2026-12-21T03:45:00+00:00", last_bar_date: "2026-12-21", last_completed_session: "2026-12-24", sessions_behind: 3, stale: true },
+        },
+      },
+    });
+    render(<Harness />);
+
+    await user.click(screen.getByRole("button", { name: "Run backtest" }));
+
+    expect(await screen.findByText(/Yahoo Finance data · delayed, end of day/)).toBeInTheDocument();
+    expect(screen.getByText(/3 sessions behind/)).toBeInTheDocument();
+    expect(screen.queryByText(/Synthetic sample data is illustrative/)).not.toBeInTheDocument();
+  });
+
+  it("sends synthetic=true when synthetic sample data is ticked", async () => {
+    const user = userEvent.setup();
+    const fetchMock = fakeApi({ "/api/backtests/run": { body: result } });
+    render(<Harness />);
+
+    await user.click(screen.getByLabelText("Use synthetic sample data instead of stored market data"));
+    await user.click(screen.getByRole("button", { name: "Run backtest" }));
+
+    await screen.findByText("RELIANCE.NS results");
+    const backtestCall = fetchMock.mock.calls.find(([input]) => String(input).startsWith("/api/backtests/run"));
+    expect(String(backtestCall?.[0])).toContain("synthetic=true");
   });
 
   it("shows the API's reason when a backtest is refused", async () => {

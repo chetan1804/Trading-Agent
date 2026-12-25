@@ -7,6 +7,8 @@ import { BacktestMetric, EmptyState } from "../components/common";
 import { backtestRequestPath, thresholdsInvalid, withMode } from "../lib/backtest";
 import type { BacktestForm } from "../lib/backtest";
 import { equityPolyline, formatMoney, istDate, percent } from "../lib/format";
+import { freshnessText, istDay, sourceLabel } from "../lib/marketData";
+import { MarketDataStatusPanel } from "./MarketDataStatus";
 
 const THRESHOLD_ERROR = "Sell probability must be lower than buy probability.";
 
@@ -49,6 +51,7 @@ export function BacktestingSection({ form, onChange }: { form: BacktestForm; onC
       <div className="backtest-layout">
         <form className="panel backtest-form" onSubmit={runBacktest}>
           <div className="backtest-form-heading"><p className="eyebrow">Simulation setup</p><h3>Configure run</h3></div>
+          <MarketDataStatusPanel symbol={form.symbol} />
           <fieldset className="backtest-fieldset">
             <legend>Strategy and window</legend>
             <div className="backtest-core-fields">
@@ -57,6 +60,7 @@ export function BacktestingSection({ form, onChange }: { form: BacktestForm; onC
               <label>Strategy<select value={form.strategy} onChange={field("strategy")}><option value="moving_average">Moving average crossover</option>{form.mode === "single" ? <><option value="buy_and_hold">Buy and hold</option><option value="registered_model">Registered ML model</option></> : <option value="ml_probability">ML probability</option>}</select></label>
               <label>Bars to include<input type="number" min={form.mode === "single" ? 20 : 3} max={form.mode === "single" ? 300 : 10000} required value={form.bars} onChange={field("bars")} /></label>
             </div>
+            <label className="checkbox-label"><input type="checkbox" checked={form.synthetic} onChange={(event) => onChange({ ...form, synthetic: event.target.checked })} />Use synthetic sample data instead of stored market data</label>
             {form.mode === "single" && form.strategy === "registered_model" && <>
               <label>Model version (optional)<input value={form.modelVersion} onChange={field("modelVersion")} placeholder="Leave blank for active model" /></label>
               {thresholdInputs}
@@ -78,9 +82,10 @@ export function BacktestingSection({ form, onChange }: { form: BacktestForm; onC
           <button className="refresh-button research-submit" type="submit" disabled={loading || invalidThresholds}>{loading ? "Running backtest…" : form.mode === "walk_forward" ? "Run walk-forward evaluation" : "Run backtest"}</button>
         </form>
         <article className="panel backtest-output" aria-live="polite">
-          <div className="panel-heading"><div><h3>{backtest ? `${backtest.symbol} results` : "Backtest results"}</h3><p>{backtest ? `${backtest.strategy_id.replace(/_/g, " ")} · ${backtest.data_source} data` : "Configure a run to see performance"}</p></div>{backtest && <span className="count-badge">{"folds" in backtest ? `${backtest.fold_count} folds` : `${backtest.trade_count} trades`}</span>}</div>
+          <div className="panel-heading"><div><h3>{backtest ? `${backtest.symbol} results` : "Backtest results"}</h3><p>{backtest ? `${backtest.strategy_id.replace(/_/g, " ")} · ${sourceLabel(backtest.data_source)} data${backtest.delayed ? " · delayed, end of day" : ""}` : "Configure a run to see performance"}</p></div>{backtest && <span className="count-badge">{"folds" in backtest ? `${backtest.fold_count} folds` : `${backtest.trade_count} trades`}</span>}</div>
           {backtest ? <>
             {backtest.data_source === "synthetic" && <p className="research-disclaimer">Synthetic sample data is illustrative and does not represent actual market performance.</p>}
+            {backtest.freshness && <p className={backtest.freshness.stale ? "stale-text" : "research-muted"}>Bars through {istDay(backtest.freshness.last_bar_date)}. {freshnessText(backtest.freshness)}</p>}
             {"folds" in backtest ? <WalkForwardResults backtest={backtest} /> : <SingleWindowResults backtest={backtest} />}
           </> : <EmptyState>Run a historical simulation to see metrics, equity, and trade history.</EmptyState>}
           <p className="research-footnote">Backtest fills use next-bar opens and include transaction-cost assumptions. Historical results do not predict future returns.</p>

@@ -181,7 +181,8 @@ def test_sync_stores_provider_bars_and_serves_them() -> None:
         ("2026-12-22T03:45:00+00:00", 101.0, "yahoo"),
         ("2026-12-23T03:45:00+00:00", 102.0, "yahoo"),
     ]
-    assert history.json()["data_source"] == "ingested"
+    assert history.json()["data_source"] == "yahoo"
+    assert history.json()["data"][-1]["source"] == "yahoo"
     assert [bar["close"] for bar in history.json()["data"]] == [100.0, 101.0, 102.0]
 
 

@@ -20,7 +20,6 @@ from fastapi import (
 from pydantic import BaseModel, Field, model_validator
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
-from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.data.validation import validate_ohlcv
 from trading.market.holidays import HOLIDAYS_KNOWN_FROM, HOLIDAYS_KNOWN_THROUGH
 from trading.market.symbols import parse_symbol
@@ -29,6 +28,13 @@ from trading.market.trading_calendar import market_status
 from app.api.symbols import SymbolParam
 from app.core.security import require_api_key
 from app.repositories.market_data import MarketDataRepository
+from app.services.market_bars import (
+    MarketBars,
+    NoStoredBarsError,
+    current_time,
+    load_bars,
+    stored_bars,
+)
 from app.services.market_data_sync import sync_symbol
 
 logger = logging.getLogger(__name__)
@@ -90,34 +96,29 @@ async def market_data_stream(
     symbol: SymbolParam = "RELIANCE.NS",
     max_updates: int = Query(default=10, ge=1, le=60),
     interval_ms: int = Query(default=1000, ge=100, le=60000),
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> None:
-    """Stream a bounded set of local quote snapshots; it does not place orders."""
+    """Replay a bounded set of recent bars as quote snapshots; it does not place orders."""
     await websocket.accept()
     symbol_upper = symbol.upper()
-    store = getattr(websocket.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol_upper, [])
-    if stored_bars:
-        data_source = "ingested"
-        bars = list(stored_bars)[-max_updates:]
-    else:
-        data_source = "synthetic"
-        bars = (
-            generate_synthetic_ohlcv(
-                symbol=symbol_upper,
-                periods=max(max_updates, 1),
-                seed=7,
-            )
-            .tail(max_updates)
-            .to_dict(orient="records")
-        )
-
     try:
-        for bar in bars:
+        market_bars = load_bars(
+            websocket.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=max_updates
+        )
+    except NoStoredBarsError:
+        await websocket.close(
+            code=4404, reason=f"no stored market data for {symbol_upper}; sync it first"
+        )
+        return
+    labels = market_bars.labels(current_time(websocket.app.state))
+    try:
+        for bar in market_bars.records[-max_updates:]:
             timestamp = pd.to_datetime(bar["timestamp"], utc=True)
             await websocket.send_json(
                 {
                     "symbol": symbol_upper,
-                    "data_source": data_source,
+                    "data_source": labels["data_source"],
+                    "delayed": labels["delayed"],
                     "timestamp": timestamp.isoformat(),
                     "last_price": float(bar["close"]),
                     "open": float(bar["open"]),
@@ -156,27 +157,49 @@ async def market_calendar(at: datetime | None = None) -> dict[str, object]:
     }
 
 
-@router.get("/market-data/quote")
-async def market_data_quote(
+@router.get("/market-data/status")
+async def market_data_status(
     request: Request, symbol: SymbolParam = "RELIANCE.NS"
 ) -> dict[str, object]:
+    """What is stored for a symbol: source, date range and freshness. Never synthetic."""
     symbol_upper = symbol.upper()
-    store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol_upper, [])
-    if stored_bars:
-        data_source = "ingested"
-        latest = stored_bars[-1]
-        timestamp = pd.to_datetime(latest["timestamp"], utc=True)
-        values = {name: float(latest[name]) for name in ("open", "high", "low", "close")}
-    else:
-        data_source = "synthetic"
-        latest = generate_synthetic_ohlcv(symbol=symbol_upper, periods=50, seed=7).iloc[-1]
-        timestamp = latest["timestamp"]
-        values = {name: float(latest[name]) for name in ("open", "high", "low", "close")}
+    market_bars = stored_bars(request.app.state, symbol_upper)
+    if market_bars is None:
+        return {
+            "symbol": symbol_upper,
+            "stored": False,
+            "bar_count": 0,
+            "first_bar_at": None,
+            "data_source": None,
+            "delayed": None,
+            "freshness": None,
+        }
     return {
         "symbol": symbol_upper,
-        "data_source": data_source,
-        "timestamp": timestamp.isoformat(),
+        "stored": True,
+        "bar_count": len(market_bars.records),
+        "first_bar_at": pd.Timestamp(market_bars.records[0]["timestamp"]).isoformat(),
+        **market_bars.labels(current_time(request.app.state)),
+    }
+
+
+@router.get("/market-data/quote")
+async def market_data_quote(
+    request: Request,
+    symbol: SymbolParam = "RELIANCE.NS",
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
+) -> dict[str, object]:
+    """The latest stored daily bar; delayed end-of-day data, not a live quote."""
+    symbol_upper = symbol.upper()
+    market_bars = load_bars(
+        request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=50
+    )
+    latest = market_bars.records[-1]
+    values = {name: float(latest[name]) for name in ("open", "high", "low", "close")}
+    return {
+        "symbol": symbol_upper,
+        **market_bars.labels(current_time(request.app.state)),
+        "timestamp": pd.Timestamp(latest["timestamp"]).isoformat(),
         "last_price": values["close"],
         **values,
     }
@@ -187,31 +210,16 @@ async def market_data_history(
     request: Request,
     symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=500),
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
     symbol_upper = symbol.upper()
-    store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol_upper, [])
-    if stored_bars:
-        data_source = "ingested"
-        records = list(stored_bars)[-limit:]
-    else:
-        data_source = "synthetic"
-        samples = generate_synthetic_ohlcv(symbol=symbol, periods=max(limit, 1), seed=7)
-        history = samples.tail(limit).reset_index(drop=True)
-        records = [
-            {
-                "timestamp": row["timestamp"].isoformat(),
-                "open": float(row["open"]),
-                "high": float(row["high"]),
-                "low": float(row["low"]),
-                "close": float(row["close"]),
-                "volume": int(row["volume"]),
-            }
-            for row in history.to_dict(orient="records")
-        ]
+    market_bars = load_bars(
+        request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=limit
+    )
+    records = market_bars.records[-limit:]
     return {
         "symbol": symbol_upper,
-        "data_source": data_source,
+        **market_bars.labels(current_time(request.app.state)),
         "count": len(records),
         "data": records,
     }
@@ -238,15 +246,12 @@ async def market_data_validate(
     expected_interval: str | None = Query(default=None, min_length=1, max_length=32),
     max_abs_close_return: float | None = Query(default=1.0, gt=0),
     check_outliers: bool = True,
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
-    store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = store.get(symbol.upper(), [])
-    if stored_bars:
-        data_source = "ingested"
-        frame = pd.DataFrame(stored_bars[-limit:])
-    else:
-        data_source = "synthetic"
-        frame = generate_synthetic_ohlcv(symbol=symbol, periods=max(limit, 1), seed=7)
+    market_bars = load_bars(
+        request.app.state, symbol.upper(), synthetic=synthetic, synthetic_periods=limit
+    )
+    frame = MarketBars(market_bars.symbol, market_bars.source, market_bars.records[-limit:]).frame()
     try:
         report = validate_ohlcv(
             frame,
@@ -268,7 +273,7 @@ async def market_data_validate(
 
     return {
         "symbol": symbol.upper(),
-        "data_source": data_source,
+        **market_bars.labels(current_time(request.app.state)),
         "rows": int(len(report.data)),
         "null_count": null_count,
         "issues": [issue.message for issue in report.issues],
@@ -354,12 +359,12 @@ async def market_data_ingest(
         timestamp = pd.to_datetime(bar["timestamp"], utc=True)
         bars_by_timestamp[timestamp] = {
             "timestamp": timestamp.isoformat(),
-            "symbol": symbol,
             "open": float(bar["open"]),
             "high": float(bar["high"]),
             "low": float(bar["low"]),
             "close": float(bar["close"]),
             "volume": int(bar["volume"]),
+            "source": "ingest",
         }
 
     store[symbol] = sorted(

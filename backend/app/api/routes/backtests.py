@@ -14,7 +14,6 @@ from trading.backtesting.metrics import (
     infer_periods_per_year,
 )
 from trading.backtesting.walk_forward import WalkForwardConfig, run_walk_forward
-from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
 from trading.ml.targets import next_period_direction
 from trading.ml.trainer import SignalModelTrainer
@@ -26,6 +25,7 @@ from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
 from app.repositories.models import ModelRegistryRepository
+from app.services.market_bars import MarketBars, current_time, load_bars
 
 router = APIRouter(prefix="/api", tags=["backtests"])
 
@@ -38,22 +38,15 @@ def _finite_metrics(metrics: dict[str, float | int]) -> dict[str, float | int | 
 
 
 def _prepare_backtest_data(
-    stored_bars: list[dict[str, object]],
-    symbol: str,
+    market_bars: MarketBars,
     limit: int,
     start_date: date | None,
     end_date: date | None,
 ) -> tuple[pd.DataFrame, float]:
     """Return the requested bars with features, and the history's bars per year."""
-    if stored_bars:
-        # Engineer indicators over the complete history so the requested window
-        # retains its warm-up values and can detect crossovers at its boundary.
-        market_data = pd.DataFrame(stored_bars)
-        market_data["symbol"] = symbol
-    else:
-        market_data = generate_synthetic_ohlcv(symbol=symbol, periods=max(limit, 120), seed=7)
-
-    feature_frame = engineer_features(market_data)
+    # Engineer indicators over the complete history so the requested window
+    # retains its warm-up values and can detect crossovers at its boundary.
+    feature_frame = engineer_features(market_bars.frame())
     timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
     # Use the whole history: the requested window can be shorter than a trading day.
     periods_per_year = infer_periods_per_year(timestamps)
@@ -104,15 +97,16 @@ async def run_backtest(
     take_profit_fraction: float | None = Query(default=None, gt=0, le=1),
     start_date: date | None = None,
     end_date: date | None = None,
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
     symbol_upper = symbol.upper()
-    store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = list(store.get(symbol_upper, []))
-    data_source = "ingested" if stored_bars else "synthetic"
+    market_bars = load_bars(
+        request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=max(limit, 120)
+    )
     run_data, periods_per_year = await run_cpu_bound(
-        _prepare_backtest_data, stored_bars, symbol_upper, limit, start_date, end_date
+        _prepare_backtest_data, market_bars, limit, start_date, end_date
     )
     if run_data.empty:
         raise HTTPException(status_code=422, detail="no market bars fall within the selected range")
@@ -193,7 +187,7 @@ async def run_backtest(
             if strategy_id == "registered_model"
             else strategy_id
         ),
-        "data_source": data_source,
+        **market_bars.labels(current_time(request.app.state)),
         "initial_cash": float(result.initial_cash),
         "ending_cash": float(result.ending_cash),
         "ending_equity": float(result.ending_equity),
@@ -248,19 +242,15 @@ async def walk_forward_backtest(
     sell_threshold: float = Query(default=0.35, ge=0, lt=1),
     stop_loss_fraction: float | None = Query(default=None, gt=0, le=1),
     take_profit_fraction: float | None = Query(default=None, gt=0, le=1),
+    synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
     symbol_upper = symbol.upper()
-    store = getattr(request.app.state, "market_data_store", {})
-    stored_bars = list(store.get(symbol_upper, []))
-    data_source = "ingested" if stored_bars else "synthetic"
+    market_bars = load_bars(
+        request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=limit
+    )
 
     def prepare_data() -> pd.DataFrame:
-        if stored_bars:
-            market_data = pd.DataFrame(stored_bars)
-            market_data["symbol"] = symbol_upper
-        else:
-            market_data = generate_synthetic_ohlcv(symbol=symbol_upper, periods=limit, seed=7)
-        return engineer_features(market_data).tail(limit).reset_index(drop=True)
+        return engineer_features(market_bars.frame()).tail(limit).reset_index(drop=True)
 
     featured_data = await run_cpu_bound(prepare_data)
     config = WalkForwardConfig(
@@ -352,7 +342,7 @@ async def walk_forward_backtest(
 
     return {
         "symbol": result.symbol,
-        "data_source": data_source,
+        **market_bars.labels(current_time(request.app.state)),
         "strategy_id": strategy_id,
         "model_type": model_type if strategy_id == "ml_probability" else None,
         "fold_count": len(result.folds),

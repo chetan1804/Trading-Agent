@@ -33,7 +33,7 @@ async def check_redis(client: object) -> bool:
 
 
 def check_market_data_provider(request: Request) -> bool:
-    """The API supports persisted bars and a synthetic fallback provider."""
+    """Routes read bars from the stored-bar cache, loaded from PostgreSQL at startup."""
     return hasattr(request.app.state, "market_data_store")
 
 

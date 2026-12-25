@@ -880,3 +880,5 @@ footer {
 
 .api-key-form{display:flex;gap:8px;align-items:center}.api-key-form input{width:min(320px,45vw);border:1px solid #71484b;border-radius:5px;background:#1d1416;color:#f2c5c5;padding:8px 10px;font-size:11px}
 @media(max-width:650px){.api-key-form{flex-direction:column;align-items:stretch}.api-key-form input{width:100%}}
+
+.market-data-status{display:grid;gap:6px;border:1px solid #25313d;border-radius:6px;padding:12px;font-size:11px;color:#c4ced8}.market-data-status p{margin:0}.market-data-status .job-refresh-button{justify-self:start}.market-data-status-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}.market-data-status-heading .eyebrow{margin:0}.delayed-tag{font-size:10px;text-transform:uppercase;letter-spacing:.06em;padding:3px 8px;border-radius:20px;border:1px solid #5d4a27;color:#f1cf88;background:#2b2416}.stale-text{color:#f1cf88;font-size:11px;margin:0}.checkbox-label{display:flex!important;align-items:center;gap:8px}.checkbox-label input{width:auto}

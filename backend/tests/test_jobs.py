@@ -36,6 +36,7 @@ def test_backtest_job_runs_without_external_data() -> None:
                 "symbol": "DEMO",
                 "limit": 120,
                 "initial_cash": 50000,
+                "synthetic": True,
             },
         )
         status = client.get(f"/api/jobs/{created.json()['job_id']}")
@@ -47,6 +48,15 @@ def test_backtest_job_runs_without_external_data() -> None:
     assert payload["result"]["data_source"] == "synthetic"
     assert payload["result"]["strategy_id"] == "moving_average"
     assert payload["result"]["trade_count"] >= 0
+
+
+def test_backtest_job_needs_synthetic_data_requested() -> None:
+    app = create_app(Settings(app_env="test", enable_trading=False))
+    with TestClient(app) as client:
+        response = client.post("/api/jobs", json={"type": "backtest", "symbol": "TCS.NS"})
+
+    assert response.status_code == 422
+    assert "synthetic=true" in response.text
 
 
 def test_unknown_job_status_returns_not_found() -> None:

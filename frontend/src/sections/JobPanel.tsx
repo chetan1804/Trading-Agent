@@ -30,6 +30,8 @@ export function JobPanel({ researchInputs, backtestForm }: { researchInputs: Res
               symbol: backtestForm.symbol.trim(),
               limit: Number(backtestForm.bars),
               initial_cash: Number(backtestForm.capital),
+              // The worker has no database access, so backtest jobs use synthetic bars.
+              synthetic: true,
             };
       const response = await apiFetch("/api/jobs", {
         method: "POST",

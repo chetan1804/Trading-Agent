@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from redis.exceptions import RedisError
 from trading.jobs.service import execute_job
 
@@ -22,6 +22,17 @@ class JobRequest(BaseModel):
     documents: list[str] = Field(default_factory=list, max_length=100)
     limit: int = Field(default=120, ge=20, le=10000)
     initial_cash: float = Field(default=100000.0, gt=0)
+    # The worker has no database access, so backtest jobs run on synthetic bars only.
+    synthetic: bool = False
+
+    @model_validator(mode="after")
+    def backtests_need_synthetic(self) -> JobRequest:
+        if self.type == "backtest" and not self.synthetic:
+            raise ValueError(
+                "backtest jobs run on synthetic sample data only: pass synthetic=true, "
+                "or use GET /api/backtests/run for stored market data"
+            )
+        return self
 
 
 async def _run_job(store: object, job_id: str, payload: dict[str, object]) -> None:

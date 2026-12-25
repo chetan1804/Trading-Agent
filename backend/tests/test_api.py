@@ -25,13 +25,13 @@ def test_health_and_portfolio_api_endpoints_work() -> None:
 def test_market_data_api_endpoints_work() -> None:
     app = create_app(Settings(enable_trading=False))
     with TestClient(app) as client:
-        quote = client.get("/api/market-data/quote?symbol=DEMO")
+        quote = client.get("/api/market-data/quote?symbol=DEMO&synthetic=true")
         assert quote.status_code == 200
         payload = quote.json()
         assert payload["symbol"] == "DEMO"
         assert payload["last_price"] > 0
 
-        history = client.get("/api/market-data/history?symbol=DEMO&limit=5")
+        history = client.get("/api/market-data/history?symbol=DEMO&synthetic=true&limit=5")
         assert history.status_code == 200
         payload = history.json()
         assert payload["symbol"] == "DEMO"
@@ -43,13 +43,14 @@ def test_market_data_websocket_stream_labels_synthetic_data() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
         with client.websocket_connect(
-            "/api/market-data/stream?symbol=DEMO&max_updates=2&interval_ms=100"
+            "/api/market-data/stream?symbol=DEMO&synthetic=true&max_updates=2&interval_ms=100"
         ) as websocket:
             first = websocket.receive_json()
             second = websocket.receive_json()
 
     assert first["symbol"] == "DEMO"
     assert first["data_source"] == "synthetic"
+    assert first["delayed"] is False
     assert first["last_price"] > 0
     assert second["timestamp"] != first["timestamp"]
 
@@ -57,7 +58,7 @@ def test_market_data_websocket_stream_labels_synthetic_data() -> None:
 def test_feature_engineering_api_endpoints_work() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
-        response = client.get("/api/features/engineer?symbol=DEMO&limit=20")
+        response = client.get("/api/features/engineer?symbol=DEMO&synthetic=true&limit=20")
         assert response.status_code == 200
         payload = response.json()
         assert payload["symbol"] == "DEMO"
@@ -98,6 +99,7 @@ def test_market_data_history_prefers_ingested_bars() -> None:
         assert response.status_code == 200
         payload = response.json()
         assert payload["count"] == 2
+        assert payload["data_source"] == "ingest"
         assert [bar["close"] for bar in payload["data"]] == [50.5, 51.25]
 
 
@@ -179,7 +181,7 @@ def test_strategy_generation_uses_ingested_market_data() -> None:
 def test_strategy_api_endpoints_work() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
-        response = client.get("/api/strategies/generate?symbol=DEMO&limit=40")
+        response = client.get("/api/strategies/generate?symbol=DEMO&synthetic=true&limit=40")
         assert response.status_code == 200
         payload = response.json()
         assert payload["symbol"] == "DEMO"
@@ -192,7 +194,7 @@ def test_backtesting_api_endpoints_work() -> None:
     app = create_app(Settings(app_env="test", enable_trading=False))
     with TestClient(app) as client:
         response = client.get(
-            "/api/backtests/run?symbol=DEMO&limit=30&stop_loss_fraction=0.02&take_profit_fraction=0.05"
+            "/api/backtests/run?symbol=DEMO&synthetic=true&limit=30&stop_loss_fraction=0.02&take_profit_fraction=0.05"
         )
         assert response.status_code == 200
         payload = response.json()
@@ -209,7 +211,12 @@ def test_registered_model_backtest_rejects_missing_active_model() -> None:
     with TestClient(app) as client:
         response = client.get(
             "/api/backtests/run",
-            params={"symbol": "DEMO", "limit": 30, "strategy_id": "registered_model"},
+            params={
+                "symbol": "DEMO",
+                "synthetic": True,
+                "limit": 30,
+                "strategy_id": "registered_model",
+            },
         )
 
         assert response.status_code == 404
@@ -244,6 +251,7 @@ def test_registered_model_backtest_runs_with_active_artifact(monkeypatch) -> Non
             "/api/backtests/run",
             params={
                 "symbol": "DEMO",
+                "synthetic": True,
                 "limit": 30,
                 "strategy_id": "registered_model",
             },
@@ -262,6 +270,7 @@ def test_ml_walk_forward_backtest_fits_only_before_test_windows() -> None:
             "/api/backtests/walk-forward",
             params={
                 "symbol": "DEMO",
+                "synthetic": True,
                 "limit": 120,
                 "training_window": 60,
                 "validation_window": 20,
@@ -635,7 +644,7 @@ def test_market_data_news_endpoint_works() -> None:
 def test_market_data_validation_endpoint_works() -> None:
     app = create_app(Settings(enable_trading=False, app_env="test"))
     with TestClient(app) as client:
-        response = client.get("/api/market-data/validate?symbol=DEMO&limit=20")
+        response = client.get("/api/market-data/validate?symbol=DEMO&synthetic=true&limit=20")
         assert response.status_code == 200
         payload = response.json()
         assert payload["symbol"] == "DEMO"
@@ -648,7 +657,7 @@ def test_market_data_validation_endpoint_works() -> None:
 
         disabled_response = client.get(
             "/api/market-data/validate"
-            "?symbol=DEMO&limit=20&max_abs_close_return=0.25&check_outliers=false"
+            "?symbol=DEMO&synthetic=true&limit=20&max_abs_close_return=0.25&check_outliers=false"
         )
         assert disabled_response.status_code == 200
         disabled_payload = disabled_response.json()
@@ -656,7 +665,7 @@ def test_market_data_validation_endpoint_works() -> None:
         assert disabled_payload["outlier_check_enabled"] is False
 
         custom_response = client.get(
-            "/api/market-data/validate?symbol=DEMO&limit=20&max_abs_close_return=0.25"
+            "/api/market-data/validate?symbol=DEMO&synthetic=true&limit=20&max_abs_close_return=0.25"
         )
         assert custom_response.status_code == 200
         custom_payload = custom_response.json()

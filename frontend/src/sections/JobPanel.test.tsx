@@ -42,6 +42,6 @@ describe("JobPanel", () => {
     await user.click(screen.getByRole("button", { name: "Queue job" }));
 
     expect(await screen.findByText("worker unavailable")).toBeInTheDocument();
-    expect(sentBody(fetchMock, "/api/jobs")).toEqual({ type: "backtest", symbol: "INFY.NS", limit: 200, initial_cash: 50000 });
+    expect(sentBody(fetchMock, "/api/jobs")).toEqual({ type: "backtest", symbol: "INFY.NS", limit: 200, initial_cash: 50000, synthetic: true });
   });
 });

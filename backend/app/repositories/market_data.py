@@ -88,4 +88,5 @@ def _record(bar: MarketBar) -> dict[str, object]:
         "low": float(bar.low),
         "close": float(bar.close),
         "volume": int(bar.volume),
+        "source": bar.source,
     }

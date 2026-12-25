@@ -88,10 +88,31 @@ export type MonitoringPayload = {
   };
 };
 
+/** How far stored bars are behind the last completed NSE/BSE session. */
+export type Freshness = {
+  last_bar_at: string;
+  last_bar_date: string;
+  last_completed_session: string;
+  sessions_behind: number;
+  stale: boolean;
+};
+
+export type MarketDataStatus = {
+  symbol: string;
+  stored: boolean;
+  bar_count: number;
+  first_bar_at: string | null;
+  data_source: string | null;
+  delayed: boolean | null;
+  freshness: Freshness | null;
+};
+
 export type SingleBacktestPayload = {
   symbol: string;
   strategy_id: string;
   data_source: string;
+  delayed: boolean;
+  freshness: Freshness | null;
   initial_cash: number;
   ending_equity: number;
   trade_count: number;
@@ -106,6 +127,8 @@ export type WalkForwardBacktestPayload = {
   strategy_id: string;
   model_type: string | null;
   data_source: string;
+  delayed: boolean;
+  freshness: Freshness | null;
   fold_count: number;
   summary: Record<string, {
     folds: number;

@@ -74,7 +74,8 @@ def test_every_websocket_route_needs_the_key() -> None:
             with client.websocket_connect(paths[0]) as websocket:
                 websocket.receive_json()
         with client.websocket_connect(
-            f"{paths[0]}?max_updates=1&interval_ms=100", headers={"X-API-Key": API_KEY}
+            f"{paths[0]}?max_updates=1&interval_ms=100&synthetic=true",
+            headers={"X-API-Key": API_KEY},
         ) as websocket:
             quote = websocket.receive_json()
 

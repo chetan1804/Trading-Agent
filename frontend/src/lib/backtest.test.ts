@@ -8,6 +8,14 @@ function query(path: string) {
 }
 
 describe("backtestRequestPath", () => {
+  it("asks for synthetic bars only when the form says so", () => {
+    expect(query(backtestRequestPath(DEFAULT_BACKTEST_FORM)).params.synthetic).toBeUndefined();
+    const single = query(backtestRequestPath({ ...DEFAULT_BACKTEST_FORM, synthetic: true }));
+    const walkForward = query(backtestRequestPath({ ...DEFAULT_BACKTEST_FORM, mode: "walk_forward", synthetic: true }));
+    expect(single.params.synthetic).toBe("true");
+    expect(walkForward.params.synthetic).toBe("true");
+  });
+
   it("sends costs, and no optional fields, for a default single-window run", () => {
     const { endpoint, params } = query(backtestRequestPath({ ...DEFAULT_BACKTEST_FORM, symbol: " TCS.NS " }));
     expect(endpoint).toBe("/api/backtests/run");
