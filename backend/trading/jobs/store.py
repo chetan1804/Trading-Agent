@@ -13,6 +13,10 @@ class InMemoryJobStore:
     async def enqueue(self, job_id: str, payload: dict[str, Any]) -> None:
         self.records[job_id] = {"id": job_id, "status": "queued", "payload": payload}
 
+    async def create(self, job_id: str, payload: dict[str, Any]) -> None:
+        """Track a job that runs in the API process instead of the worker queue."""
+        await self.enqueue(job_id, payload)
+
     async def set_running(self, job_id: str) -> None:
         if job_id in self.records:
             self.records[job_id]["status"] = "running"
@@ -46,6 +50,11 @@ class RedisJobStore:
             ex=self.ttl_seconds,
         )
         await self.redis.rpush(self.queue_key, json.dumps({"id": job_id, "payload": payload}))
+
+    async def create(self, job_id: str, payload: dict[str, Any]) -> None:
+        """Track a job that runs in the API process: the worker never claims it."""
+        record = {"id": job_id, "status": "queued", "payload": payload}
+        await self.redis.set(self.status_key(job_id), json.dumps(record), ex=self.ttl_seconds)
 
     async def claim(self) -> dict[str, Any] | None:
         item = await self.redis.blpop(self.queue_key, timeout=5)

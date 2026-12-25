@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, date, datetime
+from uuid import uuid4
 
 import pandas as pd
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
+    FastAPI,
     HTTPException,
     Query,
     Request,
@@ -14,14 +18,22 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import BaseModel, Field, model_validator
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.data.validation import validate_ohlcv
 from trading.market.holidays import HOLIDAYS_KNOWN_FROM, HOLIDAYS_KNOWN_THROUGH
+from trading.market.symbols import parse_symbol
 from trading.market.trading_calendar import market_status
 
 from app.api.symbols import SymbolParam
 from app.core.security import require_api_key
 from app.repositories.market_data import MarketDataRepository
+from app.services.market_data_sync import sync_symbol
+
+logger = logging.getLogger(__name__)
+
+MAX_SYNC_SYMBOLS = 25
 
 
 def _headline_batch(symbol: str, limit: int) -> list[dict[str, object]]:
@@ -360,6 +372,111 @@ async def market_data_ingest(
         "stored": len(accepted),
         "total_records": len(store[symbol]),
     }
+
+
+class MarketDataSyncRequest(BaseModel):
+    symbols: list[SymbolParam] = Field(min_length=1, max_length=MAX_SYNC_SYMBOLS)
+    start: date | None = None
+    end: date | None = None
+
+    @model_validator(mode="after")
+    def check_request(self) -> MarketDataSyncRequest:
+        bare = [symbol for symbol in self.symbols if not parse_symbol(symbol).is_listed]
+        if bare:
+            raise ValueError(
+                "sync needs exchange symbols such as RELIANCE.NS or RELIANCE.BO, got "
+                + ", ".join(bare)
+            )
+        if self.start is not None and self.end is not None and self.start > self.end:
+            raise ValueError("start must not be after end")
+        self.symbols = list(dict.fromkeys(self.symbols))
+        return self
+
+
+@router.post("/market-data/sync", status_code=202)
+async def market_data_sync(
+    request: Request,
+    payload: MarketDataSyncRequest,
+    background_tasks: BackgroundTasks,
+    _auth: None = Depends(require_api_key),
+) -> dict[str, object]:
+    """Start copying completed daily bars from Yahoo Finance into storage.
+
+    Poll ``GET /api/jobs/{job_id}`` for the result. The job runs in this API
+    process, so it also refreshes the bars this process serves.
+    """
+    if getattr(request.app.state, "database_session_factory", None) is None:
+        raise HTTPException(status_code=503, detail="market data storage is unavailable")
+    job_id = str(uuid4())
+    body = {"type": "market_data_sync", **payload.model_dump(mode="json")}
+    try:
+        await request.app.state.job_store.create(job_id, body)
+    except RedisError as error:
+        raise HTTPException(status_code=503, detail="job queue is unavailable") from error
+    background_tasks.add_task(_run_market_data_sync, request.app, job_id, payload)
+    return {"job_id": job_id, "status": "queued", "symbols": payload.symbols}
+
+
+async def _run_market_data_sync(app: FastAPI, job_id: str, payload: MarketDataSyncRequest) -> None:
+    store = app.state.job_store
+    session_factory = app.state.database_session_factory
+    try:
+        await store.set_running(job_id)
+        provider = app.state.market_data_provider_factory()
+        source = str(getattr(provider, "data_source", "provider"))
+        results = []
+        try:
+            for symbol in payload.symbols:
+                result = await sync_symbol(
+                    session_factory,
+                    provider,
+                    symbol,
+                    source=source,
+                    start=payload.start,
+                    end=payload.end,
+                )
+                results.append(result)
+                if result.stored:
+                    async with session_factory() as session:
+                        bars = await MarketDataRepository(session).list_symbol(symbol)
+                    app.state.market_data_store[symbol] = bars
+        finally:
+            close = getattr(provider, "close", None)
+            if close is not None:
+                close()
+    except (SQLAlchemyError, OSError):
+        # A refused connection surfaces as OSError, not as a SQLAlchemy error.
+        logger.exception("market data sync %s could not store bars", job_id)
+        await _fail_quietly(store, job_id, "market data storage is unavailable")
+        return
+    except Exception:
+        logger.exception("market data sync %s failed", job_id)
+        await _fail_quietly(store, job_id, "market data sync failed unexpectedly")
+        return
+
+    if not any(result.ok for result in results):
+        message = "; ".join(f"{result.symbol}: {result.error}" for result in results)
+        await _fail_quietly(store, job_id, message)
+        return
+    try:
+        await store.set_succeeded(
+            job_id,
+            {
+                "source": source,
+                "synced": sum(result.ok for result in results),
+                "failed": sum(not result.ok for result in results),
+                "symbols": [result.as_dict() for result in results],
+            },
+        )
+    except RedisError:
+        logger.exception("market data sync %s could not record its result", job_id)
+
+
+async def _fail_quietly(store: object, job_id: str, message: str) -> None:
+    try:
+        await store.set_failed(job_id, message)  # type: ignore[attr-defined]
+    except RedisError:
+        logger.exception("market data sync %s could not record its failure", job_id)
 
 
 @router.get("/market-data/stored")

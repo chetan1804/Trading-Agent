@@ -25,6 +25,7 @@ Health routes are outside the `/api` rate limiter.
 | `GET` | `/api/market-data/stored` | Cached bars currently available to this API process. Query: `symbol`, `limit` (1–500, default 50). | Key when enabled |
 | `WebSocket` | `/api/market-data/stream` | Read-only bounded stream of local quote snapshots. Query: `symbol`, `max_updates` (1–60, default 10), `interval_ms` (100–60000, default 1000). | Key when enabled |
 | `POST` | `/api/market-data/ingest` | Validate, persist, and cache up to 10,000 supplied OHLCV bars per request. | Key when enabled |
+| `POST` | `/api/market-data/sync` | Start a job that copies completed daily bars for 1–25 `.NS`/`.BO` symbols from Yahoo Finance into PostgreSQL, replacing each symbol's stored bars in the fetched window. Body: `symbols`, optional `start` and `end` (IST dates; default full history). Returns `202` with `job_id`; poll `GET /api/jobs/{job_id}` for per-symbol results. | Key when enabled |
 | `GET` | `/api/features/engineer` | Latest engineered feature rows. Query: `symbol`, `limit` (1–200, default 20). | Key when enabled |
 | `POST` | `/api/news/ingest` | Normalize supplied headlines, deduplicate them, score lexical sentiment, and persist the results. Accepts 1–500 articles. | Key when enabled |
 | `GET` | `/api/news` | Recent persisted headlines and sentiment. Query: required `symbol`, `limit` (1–200, default 20). | Key when enabled |
