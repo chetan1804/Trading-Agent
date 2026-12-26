@@ -35,6 +35,7 @@ from app.services.market_bars import (
     load_bars,
     stored_bars,
 )
+from app.services.market_data_refresh import mark_symbols_changed
 from app.services.market_data_sync import sync_symbol
 
 logger = logging.getLogger(__name__)
@@ -371,6 +372,7 @@ async def market_data_ingest(
         bars_by_timestamp.values(),
         key=lambda bar: pd.to_datetime(bar["timestamp"], utc=True),
     )
+    await _record_change(request.app, symbol)
     return {
         "status": "ok",
         "symbol": symbol,
@@ -445,6 +447,7 @@ async def _run_market_data_sync(app: FastAPI, job_id: str, payload: MarketDataSy
                     async with session_factory() as session:
                         bars = await MarketDataRepository(session).list_symbol(symbol)
                     app.state.market_data_store[symbol] = bars
+                    await _record_change(app, symbol)
         finally:
             close = getattr(provider, "close", None)
             if close is not None:
@@ -475,6 +478,16 @@ async def _run_market_data_sync(app: FastAPI, job_id: str, payload: MarketDataSy
         )
     except RedisError:
         logger.exception("market data sync %s could not record its result", job_id)
+
+
+async def _record_change(app: FastAPI, symbol: str) -> None:
+    """Tell other API processes that this symbol's stored bars changed."""
+    stamp = current_time(app.state).isoformat()
+    app.state.market_data_versions[symbol] = stamp
+    try:
+        await mark_symbols_changed(app.state.redis_client, [symbol], stamp)
+    except RedisError:
+        logger.warning("could not record a market data change for %s", symbol, exc_info=True)
 
 
 async def _fail_quietly(store: object, job_id: str, message: str) -> None:

@@ -113,7 +113,7 @@ For a single-window registered-model backtest, set `strategy_id=registered_model
 | `POST` | `/api/models/predict` | Predict using the currently promoted model and record an observation. | Key when enabled |
 | `POST` | `/api/models/predictions/{prediction_id}/outcome` | Record the later binary outcome for a prediction. | Key when enabled |
 | `POST` | `/api/models/{model_version}/promote` | Select a registered model for default inference. | Key when enabled |
-| `GET` | `/api/monitoring/overview` | Model and paper-execution monitoring snapshot with alerts. | Key when enabled |
+| `GET` | `/api/monitoring/overview` | Model, paper-execution and market data monitoring snapshot with alerts. `market_data` reports the `MARKET_DATA_WATCHLIST`: each symbol's last bar, sessions behind and last refresh result, the latest completed session, and the last refresh; status `healthy`, `warning` or `disabled`. Stale, missing or failed symbols each add an alert. | Key when enabled |
 
 Training body:
 

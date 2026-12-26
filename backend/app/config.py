@@ -4,6 +4,7 @@ from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from trading.market.symbols import parse_watchlist
 
 
 class Settings(BaseSettings):
@@ -29,6 +30,21 @@ class Settings(BaseSettings):
     # Comma-separated proxy addresses or networks whose X-Forwarded-For header is
     # trusted to name the client. Empty: use the connecting address, as without a proxy.
     trusted_proxy_ips: str = ""
+    # Comma-separated .NS/.BO symbols the worker refreshes from Yahoo Finance after
+    # each session and monitoring checks for staleness. Empty: no daily refresh.
+    market_data_watchlist: str = ""
+
+    @property
+    def watchlist(self) -> list[str]:
+        return parse_watchlist(self.market_data_watchlist)
+
+    @model_validator(mode="after")
+    def validate_watchlist(self) -> Self:
+        try:
+            parse_watchlist(self.market_data_watchlist)
+        except ValueError as error:
+            raise ValueError(f"MARKET_DATA_WATCHLIST: {error}") from error
+        return self
 
     @property
     def trusted_proxies(self) -> list[str]:

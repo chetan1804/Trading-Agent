@@ -49,6 +49,8 @@ services:
       # Only nginx, not the whole network: requests to the published API port arrive
       # through the network gateway, and must not be able to set their own address.
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-${NGINX_IP:-172.30.0.10}}
+      # Monitoring checks these symbols for staleness; keep it the same as the worker's.
+      MARKET_DATA_WATCHLIST: ${MARKET_DATA_WATCHLIST-RELIANCE.NS,TCS.NS,INFY.NS}
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,9 +74,15 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-trading}:${POSTGRES_PASSWORD:-trading}@postgres:5432/${POSTGRES_DB:-trading}
+      # Refreshed from Yahoo Finance after each NSE/BSE session; set it empty to turn this off.
+      MARKET_DATA_WATCHLIST: ${MARKET_DATA_WATCHLIST-RELIANCE.NS,TCS.NS,INFY.NS}
     depends_on:
       redis:
+        condition: service_healthy
+      # The backend applies the database migrations before it reports healthy.
+      backend:
         condition: service_healthy
 
   postgres:

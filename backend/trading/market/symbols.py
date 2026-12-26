@@ -59,3 +59,28 @@ def parse_symbol(value: str) -> Symbol:
 def normalize_symbol(value: str) -> str:
     """Return the canonical form of a symbol, for example ``reliance.ns`` -> ``RELIANCE.NS``."""
     return str(parse_symbol(value))
+
+
+WATCHLIST_LIMIT = 100
+
+
+def parse_watchlist(text: str) -> list[str]:
+    """Comma-separated NSE/BSE symbols, normalized and de-duplicated in order.
+
+    Every entry needs an exchange suffix (``.NS`` or ``.BO``): the watchlist is
+    refreshed from Yahoo Finance, which has no data for bare tickers.
+    """
+    symbols: list[str] = []
+    for item in text.split(","):
+        if not item.strip():
+            continue
+        symbol = parse_symbol(item)
+        if not symbol.is_listed:
+            raise InvalidSymbolError(
+                f"watchlist symbol {symbol} needs an exchange suffix such as .NS or .BO"
+            )
+        symbols.append(str(symbol))
+    unique = list(dict.fromkeys(symbols))
+    if len(unique) > WATCHLIST_LIMIT:
+        raise InvalidSymbolError(f"the watchlist holds at most {WATCHLIST_LIMIT} symbols")
+    return unique

@@ -5,6 +5,8 @@ from trading.model_monitoring.monitor import ModelMonitor
 from trading.monitoring.execution import ExecutionMonitor
 
 from app.repositories.models import ModelRegistryRepository
+from app.services.market_bars import current_time
+from app.services.market_data_refresh import watchlist_report
 
 router = APIRouter(prefix="/api", tags=["monitoring"])
 
@@ -47,6 +49,13 @@ async def monitoring_overview(request: Request) -> dict[str, object]:
                     **ModelMonitor().evaluate_observations(means, observations, stds),
                 }
 
+    market_data, market_data_alerts = await watchlist_report(
+        request.app.state,
+        request.app.state.settings.watchlist,
+        request.app.state.redis_client,
+        current_time(request.app.state),
+    )
+
     alerts: list[str] = []
     if execution_snapshot["stale_orders"]:
         alerts.append("A stale order is present in the execution queue.")
@@ -54,6 +63,7 @@ async def monitoring_overview(request: Request) -> dict[str, object]:
         alerts.append("Model health is critical.")
     elif model_snapshot["status"] == "warning":
         alerts.append("Model health is degraded.")
+    alerts.extend(market_data_alerts)
     if not alerts:
         alerts.append("No active monitoring alerts.")
 
@@ -61,5 +71,6 @@ async def monitoring_overview(request: Request) -> dict[str, object]:
         "status": "ok",
         "execution": execution_snapshot,
         "model": model_snapshot,
+        "market_data": market_data,
         "alerts": alerts,
     }

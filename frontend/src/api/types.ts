@@ -86,6 +86,30 @@ export type MonitoringPayload = {
     accuracy?: number | null;
     feature_drift?: Record<string, number> | null;
   };
+  market_data?: WatchlistReport;
+};
+
+/** Monitoring's view of the daily-refreshed market data watchlist. */
+export type WatchlistReport = {
+  status: "healthy" | "warning" | "disabled";
+  watchlist: string[];
+  due_session: string | null;
+  last_refresh: {
+    session: string | null;
+    attempted_session: string | null;
+    attempted_at: string | null;
+    succeeded: boolean | null;
+    error: string | null;
+  } | null;
+  symbols: {
+    symbol: string;
+    stored: boolean;
+    last_bar_date: string | null;
+    sessions_behind: number | null;
+    stale: boolean;
+    refresh_status: string | null;
+    refresh_error: string | null;
+  }[];
 };
 
 /** How far stored bars are behind the last completed NSE/BSE session. */

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import logging
 import uuid
@@ -48,8 +49,11 @@ from app.repositories.paper_equity import PaperEquityRepository
 from app.repositories.paper_executions import PaperExecutionRepository
 from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.paper_portfolio import PaperPortfolioRepository
+from app.services.market_data_refresh import VERSIONS_KEY, reload_changed_symbols
 
 logger = logging.getLogger(__name__)
+
+MARKET_DATA_POLL_SECONDS = 60
 
 _RATE_LIMIT_SCRIPT = """
 local limit = tonumber(ARGV[1])
@@ -86,6 +90,27 @@ def _build_risk_manager(settings: Settings) -> RiskManager:
     )
 
 
+async def _poll_market_data_versions(application: FastAPI) -> None:
+    """Reload symbols whose stored bars another process (the worker) changed."""
+    while True:
+        await asyncio.sleep(MARKET_DATA_POLL_SECONDS)
+        try:
+            changed = await reload_changed_symbols(
+                application.state,
+                application.state.redis_client,
+                application.state.database_session_factory,
+            )
+        except (RedisError, SQLAlchemyError, OSError):
+            logger.warning("could not check for changed market data", exc_info=True)
+            continue
+        except Exception:
+            # Keep polling: a dead poller would leave the API serving old bars.
+            logger.exception("market data poll failed unexpectedly")
+            continue
+        if changed:
+            logger.info("reloaded market data for %s", ", ".join(changed))
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
@@ -119,6 +144,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 persisted_portfolio = None
                 equity_history = []
             else:
+                # Read the versions before the bars: a change made in between is
+                # then reloaded by the poller instead of being missed.
+                try:
+                    application.state.market_data_versions = (
+                        await application.state.redis_client.hgetall(VERSIONS_KEY)
+                    )
+                except RedisError:
+                    logger.warning("could not read market data versions", exc_info=True)
                 async with application.state.database_session_factory() as session:
                     market_repository = MarketDataRepository(session)
                     execution_repository = PaperExecutionRepository(session)
@@ -144,7 +177,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                     equity_history = await equity_repository.list_history()
             application.state.paper_equity_history = equity_history
-            yield
+            poller = (
+                None
+                if app_settings.app_env == "test"
+                else asyncio.create_task(_poll_market_data_versions(application))
+            )
+            try:
+                yield
+            finally:
+                if poller is not None:
+                    poller.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await poller
         finally:
             await application.state.redis_client.aclose()
             await application.state.database_engine.dispose()
@@ -172,6 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         risk_manager=application.state.risk_manager,
     )
     application.state.market_data_store: dict[str, list[dict[str, object]]] = {}
+    application.state.market_data_versions: dict[str, str] = {}
     application.state.job_store = InMemoryJobStore()
     application.state.market_data_provider_factory = YahooFinanceProvider
     application.state.clock = lambda: datetime.now(UTC)
