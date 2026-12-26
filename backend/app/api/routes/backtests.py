@@ -18,9 +18,14 @@ from trading.features.feature_pipeline import engineer_features
 from trading.ml.targets import next_period_direction
 from trading.ml.trainer import SignalModelTrainer
 from trading.strategies.base import Strategy
-from trading.strategies.buy_hold import BuyAndHoldStrategy
 from trading.strategies.ml_strategy import MLProbabilityStrategy
-from trading.strategies.moving_average import MovingAverageCrossoverStrategy
+from trading.strategies.registry import (
+    BENCHMARK_STRATEGY_IDS,
+    StrategyMode,
+    StrategySpec,
+    UnknownStrategyError,
+    get_strategy,
+)
 
 from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
@@ -59,6 +64,22 @@ def _prepare_backtest_data(
     return feature_frame.tail(limit).reset_index(drop=True), periods_per_year
 
 
+def _strategy_spec(strategy_id: str, mode: StrategyMode) -> StrategySpec:
+    try:
+        return get_strategy(strategy_id, mode)
+    except UnknownStrategyError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _require_columns(spec: StrategySpec, data: pd.DataFrame) -> None:
+    missing = sorted(spec.required_columns().difference(data.columns))
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{spec.id} needs feature columns the data lacks: {', '.join(missing)}",
+        )
+
+
 def _run_with_metrics(
     engine: BacktestEngine,
     run_data: pd.DataFrame,
@@ -84,7 +105,7 @@ def _run_with_metrics(
 async def run_backtest(
     request: Request,
     symbol: SymbolParam = "RELIANCE.NS",
-    strategy_id: Literal["moving_average", "buy_and_hold", "registered_model"] = "moving_average",
+    strategy_id: str = Query(default="moving_average", max_length=64),
     model_version: str | None = None,
     buy_threshold: float = Query(default=0.65, gt=0, le=1),
     sell_threshold: float = Query(default=0.35, ge=0, lt=1),
@@ -101,6 +122,7 @@ async def run_backtest(
 ) -> dict[str, object]:
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+    spec = _strategy_spec(strategy_id, "single")
     symbol_upper = symbol.upper()
     market_bars = load_bars(
         request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=max(limit, 120)
@@ -124,7 +146,7 @@ async def run_backtest(
             take_profit_fraction=take_profit_fraction,
         )
     )
-    if strategy_id == "registered_model":
+    if spec.id == "registered_model":
         if sell_threshold >= buy_threshold:
             raise HTTPException(
                 status_code=422,
@@ -158,24 +180,18 @@ async def run_backtest(
             sell_threshold=sell_threshold,
             model_version=model.model_version,
         )
-    elif strategy_id == "moving_average":
-        selected_strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
     else:
-        selected_strategy = BuyAndHoldStrategy()
+        _require_columns(spec, run_data)
+        selected_strategy = spec.build()
 
-    (
-        (_, moving_average_metrics),
-        (_, buy_and_hold_metrics),
-        (result, metrics),
-    ) = await run_cpu_bound(
+    benchmarks = [get_strategy(benchmark_id) for benchmark_id in BENCHMARK_STRATEGY_IDS]
+    for benchmark in benchmarks:
+        _require_columns(benchmark, run_data)
+    *benchmark_runs, (result, metrics) = await run_cpu_bound(
         _run_with_metrics,
         engine,
         run_data,
-        [
-            MovingAverageCrossoverStrategy(fast_window=20, slow_window=50),
-            BuyAndHoldStrategy(),
-            selected_strategy,
-        ],
+        [*(benchmark.build() for benchmark in benchmarks), selected_strategy],
         periods_per_year,
     )
 
@@ -183,9 +199,7 @@ async def run_backtest(
     return {
         "symbol": symbol_upper,
         "strategy_id": (
-            f"registered_model:{model.model_version}"
-            if strategy_id == "registered_model"
-            else strategy_id
+            f"registered_model:{model.model_version}" if spec.id == "registered_model" else spec.id
         ),
         **market_bars.labels(current_time(request.app.state)),
         "initial_cash": float(result.initial_cash),
@@ -220,8 +234,8 @@ async def run_backtest(
             for row in result.equity_curve.itertuples(index=False)
         ],
         "comparison": {
-            "moving_average": _finite_metrics(moving_average_metrics),
-            "buy_and_hold": _finite_metrics(buy_and_hold_metrics),
+            benchmark.id: _finite_metrics(benchmark_metrics)
+            for benchmark, (_, benchmark_metrics) in zip(benchmarks, benchmark_runs, strict=True)
         },
     }
 
@@ -236,7 +250,7 @@ async def walk_forward_backtest(
     test_window: int = Query(default=63, ge=1),
     step_size: int = Query(default=63, ge=1),
     initial_cash: float = Query(default=100000.0, gt=0),
-    strategy_id: Literal["moving_average", "ml_probability"] = "moving_average",
+    strategy_id: str = Query(default="moving_average", max_length=64),
     model_type: Literal["logistic_regression", "random_forest"] = "logistic_regression",
     buy_threshold: float = Query(default=0.65, gt=0, le=1),
     sell_threshold: float = Query(default=0.35, ge=0, lt=1),
@@ -244,6 +258,7 @@ async def walk_forward_backtest(
     take_profit_fraction: float | None = Query(default=None, gt=0, le=1),
     synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
+    spec = _strategy_spec(strategy_id, "walk_forward")
     symbol_upper = symbol.upper()
     market_bars = load_bars(
         request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=limit
@@ -253,21 +268,23 @@ async def walk_forward_backtest(
         return engineer_features(market_bars.frame()).tail(limit).reset_index(drop=True)
 
     featured_data = await run_cpu_bound(prepare_data)
+    if spec.kind == "rule":
+        _require_columns(spec, featured_data)
     config = WalkForwardConfig(
         training_window=training_window,
         validation_window=validation_window,
         test_window=test_window,
         step_size=step_size,
     )
-    if strategy_id == "ml_probability" and sell_threshold >= buy_threshold:
+    if spec.kind == "model" and sell_threshold >= buy_threshold:
         raise HTTPException(
             status_code=422,
             detail="sell_threshold must be less than buy_threshold",
         )
 
     def build_strategy(training: pd.DataFrame, validation: pd.DataFrame):
-        if strategy_id == "moving_average":
-            return MovingAverageCrossoverStrategy()
+        if spec.kind == "rule":
+            return spec.build()
 
         # The final training label uses the first validation close. At the end
         # of validation, that outcome is known; no test rows enter model fitting.
@@ -330,10 +347,10 @@ async def walk_forward_backtest(
         }
 
     summary_metrics: dict[str, list[dict[str, float | int | None]]] = {
-        strategy_id: [_finite_metrics(fold.metrics) for fold in result.folds]
+        spec.id: [_finite_metrics(fold.metrics) for fold in result.folds]
     }
-    for benchmark in ("moving_average", "buy_and_hold"):
-        if benchmark != strategy_id:
+    for benchmark in BENCHMARK_STRATEGY_IDS:
+        if benchmark != spec.id:
             summary_metrics[benchmark] = [
                 _finite_metrics(fold.comparison[benchmark])
                 for fold in result.folds
@@ -343,8 +360,8 @@ async def walk_forward_backtest(
     return {
         "symbol": result.symbol,
         **market_bars.labels(current_time(request.app.state)),
-        "strategy_id": strategy_id,
-        "model_type": model_type if strategy_id == "ml_probability" else None,
+        "strategy_id": spec.id,
+        "model_type": model_type if spec.id == "ml_probability" else None,
         "fold_count": len(result.folds),
         "summary": {name: summarize(metrics) for name, metrics in summary_metrics.items()},
         "folds": [
@@ -360,7 +377,7 @@ async def walk_forward_backtest(
                 "comparison": {
                     strategy: _finite_metrics(strategy_metrics)
                     for strategy, strategy_metrics in fold.comparison.items()
-                    if strategy != strategy_id
+                    if strategy != spec.id
                 },
             }
             for fold in result.folds

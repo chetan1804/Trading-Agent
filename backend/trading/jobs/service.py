@@ -7,7 +7,7 @@ from trading.backtesting.engine import BacktestConfig, BacktestEngine
 from trading.backtesting.metrics import calculate_performance_metrics, infer_periods_per_year
 from trading.data.synthetic import generate_synthetic_ohlcv
 from trading.features.feature_pipeline import engineer_features
-from trading.strategies.moving_average import MovingAverageCrossoverStrategy
+from trading.strategies.registry import get_strategy
 
 
 def execute_job(payload: dict[str, Any]) -> dict[str, Any]:
@@ -27,7 +27,7 @@ def execute_job(payload: dict[str, Any]) -> dict[str, Any]:
         features = engineer_features(bars).tail(limit).reset_index(drop=True)
         result = BacktestEngine(
             BacktestConfig(initial_cash=float(payload.get("initial_cash", 100000)))
-        ).run(features, MovingAverageCrossoverStrategy())
+        ).run(features, get_strategy("moving_average").build())
         metrics = calculate_performance_metrics(
             result.equity_curve,
             result.trades,

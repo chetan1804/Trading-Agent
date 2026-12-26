@@ -8,7 +8,12 @@ from trading.features.feature_pipeline import engineer_features
 from trading.portfolio.manager import PortfolioManager
 from trading.risk.manager import TradeProposal
 from trading.strategies.base import TradingSignal
-from trading.strategies.moving_average import MovingAverageCrossoverStrategy
+from trading.strategies.registry import (
+    STRATEGIES,
+    StrategySpec,
+    UnknownStrategyError,
+    get_strategy,
+)
 
 from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
@@ -23,6 +28,7 @@ router = APIRouter(prefix="/api", tags=["strategies"])
 
 class StrategyRunRequest(BaseModel):
     symbol: SymbolParam = "RELIANCE.NS"
+    strategy_id: str = Field(default="moving_average", max_length=64)
     stop_loss_fraction: float = Field(default=0.02, gt=0, lt=1)
 
 
@@ -45,17 +51,31 @@ async def _get_decision(request: Request, decision_id: str) -> dict[str, object]
         return await StrategyDecisionRepository(session).get(decision_id)
 
 
+def _signal_strategy(strategy_id: str) -> StrategySpec:
+    try:
+        return get_strategy(strategy_id, "signals")
+    except UnknownStrategyError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/strategies")
+async def list_strategies() -> dict[str, object]:
+    """Every strategy, where it can be used, and its parameters with defaults and limits."""
+    return {"strategies": [spec.as_dict() for spec in STRATEGIES.values()]}
+
+
 @router.get("/strategies/generate")
 async def generate_strategy_signals(
     request: Request,
     symbol: SymbolParam = "RELIANCE.NS",
     limit: int = Query(default=20, ge=1, le=200),
     synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
+    strategy_id: str = Query(default="moving_average", max_length=64),
 ) -> dict[str, object]:
+    strategy = _signal_strategy(strategy_id).build()
     market_bars = load_bars(
         request.app.state, symbol.upper(), synthetic=synthetic, synthetic_periods=max(limit, 50)
     )
-    strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
 
     def calculate_signals() -> list[TradingSignal]:
         return strategy.generate_signals(engineer_features(market_bars.frame()))
@@ -89,13 +109,12 @@ async def run_strategy(
     symbol = payload.symbol.strip().upper()
     if not symbol:
         raise HTTPException(status_code=422, detail="symbol cannot be blank")
+    strategy = _signal_strategy(payload.strategy_id).build()
     market_bars = stored_bars(request.app.state, symbol)
     if market_bars is None:
         raise HTTPException(
             status_code=422, detail="sync or ingest market data before running a strategy"
         )
-
-    strategy = MovingAverageCrossoverStrategy(fast_window=20, slow_window=50)
 
     def evaluate_latest_close() -> tuple[TradingSignal, float]:
         market_data = market_bars.frame()

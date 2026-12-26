@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BACKTEST_FORM, backtestRequestPath, thresholdsInvalid, withMode } from "./backtest";
+import type { StrategyInfo } from "../api/types";
+import { DEFAULT_BACKTEST_FORM, backtestRequestPath, strategiesForMode, thresholdsInvalid, withMode } from "./backtest";
+
+const info = (id: string, modes: StrategyInfo["modes"]): StrategyInfo => ({ id, name: id, description: "", kind: "rule", modes, parameters: [] });
+const STRATEGIES = [info("moving_average", ["single", "walk_forward", "signals"]), info("buy_and_hold", ["single"]), info("registered_model", ["single"]), info("ml_probability", ["walk_forward"])];
 
 function query(path: string) {
   const [endpoint, search] = path.split("?");
@@ -54,7 +58,7 @@ describe("backtestRequestPath", () => {
   });
 
   it("uses the walk-forward endpoint with windows and no single-window costs", () => {
-    const form = { ...withMode(DEFAULT_BACKTEST_FORM, "walk_forward"), strategy: "ml_probability", modelType: "random_forest" };
+    const form = { ...withMode(DEFAULT_BACKTEST_FORM, "walk_forward", STRATEGIES), strategy: "ml_probability", modelType: "random_forest" };
     const { endpoint, params } = query(backtestRequestPath(form));
     expect(endpoint).toBe("/api/backtests/walk-forward");
     expect(params).toMatchObject({
@@ -72,10 +76,23 @@ describe("backtestRequestPath", () => {
 });
 
 describe("withMode", () => {
-  it("falls back to moving average for strategies walk-forward does not support", () => {
+  it("keeps a strategy the new mode supports and otherwise picks the mode's first", () => {
     const form = { ...DEFAULT_BACKTEST_FORM, strategy: "buy_and_hold" };
-    expect(withMode(form, "walk_forward").strategy).toBe("moving_average");
-    expect(withMode(form, "single").strategy).toBe("buy_and_hold");
+    expect(withMode(form, "walk_forward", STRATEGIES).strategy).toBe("moving_average");
+    expect(withMode(form, "single", STRATEGIES).strategy).toBe("buy_and_hold");
+    const ml = { ...DEFAULT_BACKTEST_FORM, mode: "walk_forward" as const, strategy: "ml_probability" };
+    expect(withMode(ml, "walk_forward", STRATEGIES).strategy).toBe("ml_probability");
+    expect(withMode(ml, "single", [info("buy_and_hold", ["single"])]).strategy).toBe("buy_and_hold");
+  });
+
+  it("falls back to moving average before the strategy list has loaded", () => {
+    expect(withMode({ ...DEFAULT_BACKTEST_FORM, strategy: "buy_and_hold" }, "walk_forward", null).strategy).toBe("moving_average");
+  });
+});
+
+describe("strategiesForMode", () => {
+  it("lists only the strategies a mode can evaluate, in the API's order", () => {
+    expect(strategiesForMode(STRATEGIES, "walk_forward").map((strategy) => strategy.id)).toEqual(["moving_average", "ml_probability"]);
   });
 });
 

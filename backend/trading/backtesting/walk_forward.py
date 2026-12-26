@@ -10,8 +10,7 @@ from trading.backtesting.engine import BacktestConfig, BacktestEngine
 from trading.backtesting.metrics import calculate_performance_metrics, infer_periods_per_year
 from trading.data.validation import validate_ohlcv
 from trading.strategies.base import Strategy
-from trading.strategies.buy_hold import BuyAndHoldStrategy
-from trading.strategies.moving_average import MovingAverageCrossoverStrategy
+from trading.strategies.registry import BENCHMARK_STRATEGY_IDS, get_strategy
 
 
 @dataclass(frozen=True)
@@ -100,9 +99,12 @@ def run_walk_forward(
             turnover_value=result.turnover,
         )
         comparison_results: dict[str, dict[str, float | int]] = {}
-        comparators: dict[str, Strategy] = {"buy_and_hold": BuyAndHoldStrategy()}
-        if {"sma_20", "sma_50"}.issubset(test.columns):
-            comparators["moving_average"] = MovingAverageCrossoverStrategy()
+        # Benchmarks whose inputs the data lacks (no feature columns) are left out.
+        comparators: dict[str, Strategy] = {
+            spec.id: spec.build()
+            for spec in map(get_strategy, BENCHMARK_STRATEGY_IDS)
+            if spec.required_columns().issubset(test.columns)
+        }
         for comparator_id, comparator in comparators.items():
             comparator_result = engine.run(test, comparator)
             comparison_results[comparator_id] = calculate_performance_metrics(

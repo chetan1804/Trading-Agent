@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,15 @@ function Harness({ initial = DEFAULT_BACKTEST_FORM }: { initial?: BacktestForm }
   const [form, setForm] = useState(initial);
   return <BacktestingSection form={form} onChange={setForm} />;
 }
+
+const strategies = {
+  strategies: [
+    { id: "moving_average", name: "Moving average crossover", description: "Crossover of two averages.", kind: "rule", modes: ["signals", "single", "walk_forward"], parameters: [] },
+    { id: "buy_and_hold", name: "Buy and hold", description: "The passive baseline.", kind: "rule", modes: ["single"], parameters: [] },
+    { id: "rsi_reversion", name: "RSI mean reversion", description: "A strategy only the API knows about.", kind: "rule", modes: ["single"], parameters: [] },
+    { id: "ml_probability", name: "ML probability", description: "Refit per fold.", kind: "model", modes: ["walk_forward"], parameters: [] },
+  ],
+};
 
 const result = {
   symbol: "RELIANCE.NS",
@@ -103,12 +112,36 @@ describe("BacktestingSection", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("Sell probability must be lower than buy probability.");
     expect(screen.getByRole("button", { name: "Run backtest" })).toBeDisabled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).startsWith("/api/backtests"))).toEqual([]);
+  });
+
+  it("offers the strategies the API lists for each mode", async () => {
+    const user = userEvent.setup();
+    fakeApi({ "/api/strategies": { body: strategies } });
+    render(<Harness />);
+
+    const select = screen.getByLabelText("Strategy");
+    expect(await within(select).findByRole("option", { name: "RSI mean reversion" })).toBeInTheDocument();
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Moving average crossover", "Buy and hold", "RSI mean reversion"]);
+    expect(screen.getByText("Crossover of two averages.")).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Evaluation"), "walk_forward");
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Moving average crossover", "ML probability"]);
+  });
+
+  it("says when the strategy list cannot be loaded and keeps the current strategy", async () => {
+    fakeApi({ "/api/strategies": { status: 503, body: { detail: "service starting" } } });
+    render(<Harness />);
+
+    expect(await screen.findByText("Strategy list unavailable: service starting")).toBeInTheDocument();
+    expect(screen.getByLabelText("Strategy")).toHaveValue("moving_average");
   });
 
   it("switches to walk-forward settings and drops strategies it cannot evaluate", async () => {
     const user = userEvent.setup();
+    fakeApi({ "/api/strategies": { body: strategies } });
     render(<Harness initial={{ ...DEFAULT_BACKTEST_FORM, strategy: "buy_and_hold" }} />);
+    await screen.findByRole("option", { name: "Buy and hold" });
 
     await user.selectOptions(screen.getByLabelText("Evaluation"), "walk_forward");
 

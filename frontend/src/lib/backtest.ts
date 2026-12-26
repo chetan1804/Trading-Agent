@@ -1,3 +1,5 @@
+import type { StrategyInfo } from "../api/types";
+
 export type BacktestForm = {
   mode: "single" | "walk_forward";
   symbol: string;
@@ -96,11 +98,18 @@ export function backtestRequestPath(form: BacktestForm) {
   return `${endpoint}?${params.toString()}`;
 }
 
-/** Walk-forward runs support only these strategies; anything else falls back to moving average. */
-export function withMode(form: BacktestForm, mode: BacktestForm["mode"]): BacktestForm {
-  const strategy =
-    mode === "walk_forward" && form.strategy !== "moving_average" && form.strategy !== "ml_probability"
-      ? "moving_average"
-      : form.strategy;
+/** The strategies a backtest mode can evaluate, in the API's order. */
+export function strategiesForMode(strategies: StrategyInfo[], mode: BacktestForm["mode"]) {
+  return strategies.filter((strategy) => strategy.modes.includes(mode));
+}
+
+/**
+ * Switch mode, keeping the strategy if the new mode can evaluate it and otherwise
+ * picking the mode's first strategy. Before the list loads, fall back to moving average.
+ */
+export function withMode(form: BacktestForm, mode: BacktestForm["mode"], strategies: StrategyInfo[] | null): BacktestForm {
+  const available = strategies ? strategiesForMode(strategies, mode) : [];
+  const keep = available.some((strategy) => strategy.id === form.strategy);
+  const strategy = keep ? form.strategy : (available[0]?.id ?? "moving_average");
   return { ...form, mode, strategy };
 }

@@ -185,3 +185,23 @@ export type BackgroundJob = {
   result?: Record<string, unknown>;
   error?: string;
 };
+
+export type StrategyMode = "single" | "walk_forward" | "signals";
+
+/** One entry of GET /api/strategies. */
+export type StrategyInfo = {
+  id: string;
+  name: string;
+  description: string;
+  kind: "rule" | "model";
+  modes: StrategyMode[];
+  parameters: {
+    name: string;
+    label: string;
+    kind: "int" | "float";
+    default: number;
+    minimum: number;
+    maximum: number;
+    description: string;
+  }[];
+};

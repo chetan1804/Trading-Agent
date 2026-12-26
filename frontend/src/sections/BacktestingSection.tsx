@@ -4,7 +4,8 @@ import type { ChangeEvent, FormEvent } from "react";
 import { apiFetch, ensureOk, errorMessage } from "../api/client";
 import type { BacktestPayload, SingleBacktestPayload, WalkForwardBacktestPayload } from "../api/types";
 import { BacktestMetric, EmptyState } from "../components/common";
-import { backtestRequestPath, thresholdsInvalid, withMode } from "../lib/backtest";
+import { useStrategies } from "../hooks/useStrategies";
+import { backtestRequestPath, strategiesForMode, thresholdsInvalid, withMode } from "../lib/backtest";
 import type { BacktestForm } from "../lib/backtest";
 import { equityPolyline, formatMoney, istDate, percent } from "../lib/format";
 import { freshnessText, istDay, sourceLabel } from "../lib/marketData";
@@ -16,7 +17,13 @@ export function BacktestingSection({ form, onChange }: { form: BacktestForm; onC
   const [backtest, setBacktest] = useState<BacktestPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const { strategies, error: strategiesError } = useStrategies();
   const invalidThresholds = thresholdsInvalid(form);
+  // Until the list loads, offer only the current strategy so the form stays usable.
+  const strategyOptions = strategies
+    ? strategiesForMode(strategies, form.mode).map((strategy) => ({ id: strategy.id, name: strategy.name }))
+    : [{ id: form.strategy, name: form.strategy.replace(/_/g, " ") }];
+  const selectedStrategy = strategies?.find((strategy) => strategy.id === form.strategy);
   const field = (key: keyof BacktestForm) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     onChange({ ...form, [key]: event.target.value });
 
@@ -56,11 +63,13 @@ export function BacktestingSection({ form, onChange }: { form: BacktestForm; onC
             <legend>Strategy and window</legend>
             <div className="backtest-core-fields">
               <label>Symbol<input required value={form.symbol} onChange={field("symbol")} /></label>
-              <label>Evaluation<select value={form.mode} onChange={(event) => onChange(withMode(form, event.target.value as BacktestForm["mode"]))}><option value="single">Single historical window</option><option value="walk_forward">Chronological walk-forward</option></select></label>
-              <label>Strategy<select value={form.strategy} onChange={field("strategy")}><option value="moving_average">Moving average crossover</option>{form.mode === "single" ? <><option value="buy_and_hold">Buy and hold</option><option value="registered_model">Registered ML model</option></> : <option value="ml_probability">ML probability</option>}</select></label>
+              <label>Evaluation<select value={form.mode} onChange={(event) => onChange(withMode(form, event.target.value as BacktestForm["mode"], strategies))}><option value="single">Single historical window</option><option value="walk_forward">Chronological walk-forward</option></select></label>
+              <label>Strategy<select value={form.strategy} onChange={field("strategy")}>{strategyOptions.map((strategy) => <option key={strategy.id} value={strategy.id}>{strategy.name}</option>)}</select></label>
               <label>Bars to include<input type="number" min={form.mode === "single" ? 20 : 3} max={form.mode === "single" ? 300 : 10000} required value={form.bars} onChange={field("bars")} /></label>
             </div>
             <label className="checkbox-label"><input type="checkbox" checked={form.synthetic} onChange={(event) => onChange({ ...form, synthetic: event.target.checked })} />Use synthetic sample data instead of stored market data</label>
+            {selectedStrategy && <p className="research-muted">{selectedStrategy.description}</p>}
+            {strategiesError && <p className="research-error">Strategy list unavailable: {strategiesError}</p>}
             {form.mode === "single" && form.strategy === "registered_model" && <>
               <label>Model version (optional)<input value={form.modelVersion} onChange={field("modelVersion")} placeholder="Leave blank for active model" /></label>
               {thresholdInputs}
