@@ -20,6 +20,7 @@ from typing import Literal
 from trading.strategies.base import Strategy
 from trading.strategies.buy_hold import BuyAndHoldStrategy
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
+from trading.strategies.rsi_reversion import RsiMeanReversionStrategy
 
 # Where a strategy can be used:
 # - single: a single-window backtest
@@ -124,6 +125,14 @@ def _moving_average(parameters: Mapping[str, ParameterValue]) -> Strategy:
     )
 
 
+def _rsi_reversion(parameters: Mapping[str, ParameterValue]) -> Strategy:
+    return RsiMeanReversionStrategy(
+        window=int(parameters["rsi_window"]),
+        oversold=float(parameters["oversold"]),
+        overbought=float(parameters["overbought"]),
+    )
+
+
 _STRATEGIES = (
     StrategySpec(
         id="moving_average",
@@ -146,6 +155,41 @@ _STRATEGIES = (
         input_columns=lambda parameters: frozenset(
             {f"sma_{parameters['fast_window']}", f"sma_{parameters['slow_window']}"}
         ),
+    ),
+    StrategySpec(
+        id="rsi_reversion",
+        name="RSI mean reversion",
+        description=(
+            "Buys when RSI crosses back up through the oversold level and sells when it "
+            "rises above the overbought level."
+        ),
+        kind="rule",
+        modes=frozenset({"single", "walk_forward", "signals"}),
+        parameters=(
+            StrategyParameter(
+                "rsi_window", "RSI window (bars)", "int", 14, 2, 100, "Bars in the RSI."
+            ),
+            StrategyParameter(
+                "oversold",
+                "Oversold level",
+                "float",
+                30.0,
+                1.0,
+                49.0,
+                "Buy when RSI crosses up through this.",
+            ),
+            StrategyParameter(
+                "overbought",
+                "Overbought level",
+                "float",
+                70.0,
+                51.0,
+                99.0,
+                "Sell when RSI rises above this.",
+            ),
+        ),
+        builder=_rsi_reversion,
+        input_columns=lambda parameters: frozenset({f"rsi_{parameters['rsi_window']}"}),
     ),
     StrategySpec(
         id="buy_and_hold",

@@ -64,15 +64,19 @@ def test_bad_parameters_are_refused(given: dict[str, object], message: str) -> N
 def test_strategies_are_offered_only_where_they_work() -> None:
     assert [spec.id for spec in strategies_for("single")] == [
         "moving_average",
+        "rsi_reversion",
         "buy_and_hold",
         "registered_model",
     ]
     assert [spec.id for spec in strategies_for("walk_forward")] == [
         "moving_average",
+        "rsi_reversion",
         "ml_probability",
     ]
-    assert [spec.id for spec in strategies_for("signals")] == ["moving_average"]
-    with pytest.raises(UnknownStrategyError, match="choose one of: moving_average, ml_probability"):
+    assert [spec.id for spec in strategies_for("signals")] == ["moving_average", "rsi_reversion"]
+    with pytest.raises(
+        UnknownStrategyError, match="choose one of: moving_average, rsi_reversion, ml_probability"
+    ):
         get_strategy("buy_and_hold", "walk_forward")
     with pytest.raises(UnknownStrategyError, match="unknown strategy 'nope'"):
         get_strategy("nope")
@@ -103,13 +107,20 @@ def test_strategies_endpoint_lists_the_registry(client: TestClient) -> None:
     assert by_id["buy_and_hold"]["parameters"] == []
 
 
+SINGLE_CHOICES = "moving_average, rsi_reversion, buy_and_hold, registered_model"
+
+
 @pytest.mark.parametrize(
     ("path", "strategy_id", "choices"),
     [
-        ("/api/backtests/run", "nope", "moving_average, buy_and_hold, registered_model"),
-        ("/api/backtests/run", "ml_probability", "moving_average, buy_and_hold, registered_model"),
-        ("/api/backtests/walk-forward", "buy_and_hold", "moving_average, ml_probability"),
-        ("/api/strategies/generate", "buy_and_hold", "moving_average"),
+        ("/api/backtests/run", "nope", SINGLE_CHOICES),
+        ("/api/backtests/run", "ml_probability", SINGLE_CHOICES),
+        (
+            "/api/backtests/walk-forward",
+            "buy_and_hold",
+            "moving_average, rsi_reversion, ml_probability",
+        ),
+        ("/api/strategies/generate", "buy_and_hold", "moving_average, rsi_reversion"),
     ],
 )
 def test_routes_refuse_strategies_they_cannot_run(
