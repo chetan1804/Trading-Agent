@@ -76,14 +76,14 @@ Omit `X-API-Key` only when API authentication is disabled. Synthetic fallback da
 | `GET` | `/api/strategies/generate` | Generate signals from stored bars. Query: `symbol`, `limit` (1–200, default 20), `synthetic`, `strategy_id` (a `signals` strategy; default `moving_average`). | Key when enabled |
 | `POST` | `/api/strategies/run` | Evaluate the latest stored bar (never synthetic), risk-check a signal, and record a decision or stage an unfilled paper order. | Key when enabled |
 | `GET` | `/api/strategies/decisions` | Recent strategy decisions. Query: `limit` (1–200, default 50). | Key when enabled |
-| `GET` | `/api/backtests/run` | Single-window backtest of a registered strategy (moving average, RSI mean reversion, Buy & Hold or a registered model) and comparison on stored bars (`synthetic=true` for sample bars). | Key when enabled |
-| `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation on stored bars (`synthetic=true` for sample bars); supports moving-average, RSI mean reversion and ML probability strategies. | Key when enabled |
+| `GET` | `/api/backtests/run` | Single-window backtest of a registered strategy (moving average, RSI mean reversion, momentum, Buy & Hold or a registered model) and comparison on stored bars (`synthetic=true` for sample bars). | Key when enabled |
+| `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation on stored bars (`synthetic=true` for sample bars); supports moving-average, RSI mean reversion, momentum and ML probability strategies. | Key when enabled |
 | `POST` | `/api/risk/evaluate` | Evaluate a supplied proposal and account state against configured risk limits. | Key when enabled |
 
 Backtest parameters:
 
-- `/api/backtests/run`: `symbol`, `strategy_id` (any strategy with the `single` mode in `GET /api/strategies`; today `moving_average`, `rsi_reversion`, `buy_and_hold` or `registered_model`), optional `model_version`, `buy_threshold`, `sell_threshold`, `limit`, `initial_cash`, `commission_rate`, `slippage_bps`, `spread_bps`, optional `start_date`, `end_date`, `stop_loss_fraction`, and `take_profit_fraction`.
-- `/api/backtests/walk-forward`: `symbol`, `limit`, `training_window`, `validation_window`, `test_window`, `step_size`, `initial_cash`, `strategy_id` (a `walk_forward` strategy: `moving_average`, `rsi_reversion` or `ml_probability`), `model_type`, `buy_threshold`, `sell_threshold`, and optional stop/take-profit fractions.
+- `/api/backtests/run`: `symbol`, `strategy_id` (any strategy with the `single` mode in `GET /api/strategies`; today `moving_average`, `rsi_reversion`, `momentum`, `buy_and_hold` or `registered_model`), optional `model_version`, `buy_threshold`, `sell_threshold`, `limit`, `initial_cash`, `commission_rate`, `slippage_bps`, `spread_bps`, optional `start_date`, `end_date`, `stop_loss_fraction`, and `take_profit_fraction`.
+- `/api/backtests/walk-forward`: `symbol`, `limit`, `training_window`, `validation_window`, `test_window`, `step_size`, `initial_cash`, `strategy_id` (a `walk_forward` strategy: `moving_average`, `rsi_reversion`, `momentum` or `ml_probability`), `model_type`, `buy_threshold`, `sell_threshold`, and optional stop/take-profit fractions.
 
 The detailed output includes metrics, trades, equity points, and benchmark comparisons. Historical results do not predict future returns. For example:
 
@@ -99,7 +99,7 @@ curl -G 'http://localhost:8001/api/backtests/walk-forward' \
   --data-urlencode 'model_type=logistic_regression'
 ```
 
-`POST /api/strategies/run` requires stored bars. A typical body is `{"symbol":"RELIANCE.NS","stop_loss_fraction":0.02}`; `strategy_id` (a `signals` strategy) defaults to `moving_average`. The `signals` strategies are `moving_average` and `rsi_reversion`. Routes refuse a strategy that is unknown or not usable there with 422, listing the ones they accept. Every backtest compares the chosen strategy with moving average and buy-and-hold at their default parameters. An approved BUY still requires `ENABLE_TRADING=true`; this endpoint stages an unfilled paper order and does not fill it.
+`POST /api/strategies/run` requires stored bars. A typical body is `{"symbol":"RELIANCE.NS","stop_loss_fraction":0.02}`; `strategy_id` (a `signals` strategy) defaults to `moving_average`. The `signals` strategies are `moving_average`, `rsi_reversion` and `momentum`. Routes refuse a strategy that is unknown or not usable there with 422, listing the ones they accept. Every backtest compares the chosen strategy with moving average and buy-and-hold at their default parameters. An approved BUY still requires `ENABLE_TRADING=true`; this endpoint stages an unfilled paper order and does not fill it.
 
 For a single-window registered-model backtest, set `strategy_id=registered_model`. If `model_version` is omitted, the currently promoted active model is used. Otherwise the exact registered version is loaded. The requested bar frame must contain every registered feature name. This path never promotes a model or enables trading.
 

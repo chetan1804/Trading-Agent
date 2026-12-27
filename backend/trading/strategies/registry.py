@@ -19,6 +19,7 @@ from typing import Literal
 
 from trading.strategies.base import Strategy
 from trading.strategies.buy_hold import BuyAndHoldStrategy
+from trading.strategies.momentum import MomentumStrategy
 from trading.strategies.moving_average import MovingAverageCrossoverStrategy
 from trading.strategies.rsi_reversion import RsiMeanReversionStrategy
 
@@ -133,6 +134,14 @@ def _rsi_reversion(parameters: Mapping[str, ParameterValue]) -> Strategy:
     )
 
 
+def _momentum(parameters: Mapping[str, ParameterValue]) -> Strategy:
+    return MomentumStrategy(
+        lookback=int(parameters["lookback"]),
+        trend_window=int(parameters["trend_window"]),
+        threshold=float(parameters["entry_return_pct"]) / 100,
+    )
+
+
 _STRATEGIES = (
     StrategySpec(
         id="moving_average",
@@ -190,6 +199,44 @@ _STRATEGIES = (
         ),
         builder=_rsi_reversion,
         input_columns=lambda parameters: frozenset({f"rsi_{parameters['rsi_window']}"}),
+    ),
+    StrategySpec(
+        id="momentum",
+        name="Momentum with trend filter",
+        description=(
+            "Buys when the return over the lookback rises above the entry level while the "
+            "close is above its trend average; sells when the return turns negative or the "
+            "close drops below the trend average."
+        ),
+        kind="rule",
+        modes=frozenset({"single", "walk_forward", "signals"}),
+        parameters=(
+            StrategyParameter(
+                "lookback", "Lookback (bars)", "int", 20, 1, 250, "Bars in the rate of change."
+            ),
+            StrategyParameter(
+                "trend_window",
+                "Trend window (bars)",
+                "int",
+                50,
+                2,
+                400,
+                "Bars in the trend average.",
+            ),
+            StrategyParameter(
+                "entry_return_pct",
+                "Entry return (%)",
+                "float",
+                2.0,
+                0.0,
+                50.0,
+                "Buy only when the lookback return is above this.",
+            ),
+        ),
+        builder=_momentum,
+        input_columns=lambda parameters: frozenset(
+            {"close", f"return_{parameters['lookback']}", f"sma_{parameters['trend_window']}"}
+        ),
     ),
     StrategySpec(
         id="buy_and_hold",

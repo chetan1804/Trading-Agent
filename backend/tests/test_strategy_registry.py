@@ -65,17 +65,24 @@ def test_strategies_are_offered_only_where_they_work() -> None:
     assert [spec.id for spec in strategies_for("single")] == [
         "moving_average",
         "rsi_reversion",
+        "momentum",
         "buy_and_hold",
         "registered_model",
     ]
     assert [spec.id for spec in strategies_for("walk_forward")] == [
         "moving_average",
         "rsi_reversion",
+        "momentum",
         "ml_probability",
     ]
-    assert [spec.id for spec in strategies_for("signals")] == ["moving_average", "rsi_reversion"]
+    assert [spec.id for spec in strategies_for("signals")] == [
+        "moving_average",
+        "rsi_reversion",
+        "momentum",
+    ]
     with pytest.raises(
-        UnknownStrategyError, match="choose one of: moving_average, rsi_reversion, ml_probability"
+        UnknownStrategyError,
+        match="choose one of: moving_average, rsi_reversion, momentum, ml_probability",
     ):
         get_strategy("buy_and_hold", "walk_forward")
     with pytest.raises(UnknownStrategyError, match="unknown strategy 'nope'"):
@@ -107,7 +114,7 @@ def test_strategies_endpoint_lists_the_registry(client: TestClient) -> None:
     assert by_id["buy_and_hold"]["parameters"] == []
 
 
-SINGLE_CHOICES = "moving_average, rsi_reversion, buy_and_hold, registered_model"
+SINGLE_CHOICES = "moving_average, rsi_reversion, momentum, buy_and_hold, registered_model"
 
 
 @pytest.mark.parametrize(
@@ -118,9 +125,9 @@ SINGLE_CHOICES = "moving_average, rsi_reversion, buy_and_hold, registered_model"
         (
             "/api/backtests/walk-forward",
             "buy_and_hold",
-            "moving_average, rsi_reversion, ml_probability",
+            "moving_average, rsi_reversion, momentum, ml_probability",
         ),
-        ("/api/strategies/generate", "buy_and_hold", "moving_average, rsi_reversion"),
+        ("/api/strategies/generate", "buy_and_hold", "moving_average, rsi_reversion, momentum"),
     ],
 )
 def test_routes_refuse_strategies_they_cannot_run(
