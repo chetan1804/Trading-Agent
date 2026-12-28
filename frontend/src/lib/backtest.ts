@@ -4,6 +4,8 @@ export type BacktestForm = {
   mode: "single" | "walk_forward";
   symbol: string;
   strategy: string;
+  /** Edited strategy parameters by name; the rest use the strategy's defaults. */
+  parameters: Record<string, string>;
   bars: string;
   capital: string;
   commission: string;
@@ -29,6 +31,7 @@ export const DEFAULT_BACKTEST_FORM: BacktestForm = {
   mode: "single",
   symbol: "RELIANCE.NS",
   strategy: "moving_average",
+  parameters: {},
   bars: "120",
   capital: "100000",
   commission: "0.001",
@@ -68,6 +71,12 @@ export function backtestRequestPath(form: BacktestForm) {
     limit: form.bars,
     initial_cash: form.capital,
   });
+  const parameters = Object.fromEntries(
+    Object.entries(form.parameters)
+      .filter(([, value]) => value.trim() !== "")
+      .map(([name, value]) => [name, Number(value)]),
+  );
+  if (Object.keys(parameters).length) params.set("parameters", JSON.stringify(parameters));
   if (form.stopLoss) params.set("stop_loss_fraction", form.stopLoss);
   if (form.takeProfit) params.set("take_profit_fraction", form.takeProfit);
   if (form.synthetic) params.set("synthetic", "true");
@@ -111,5 +120,17 @@ export function withMode(form: BacktestForm, mode: BacktestForm["mode"], strateg
   const available = strategies ? strategiesForMode(strategies, mode) : [];
   const keep = available.some((strategy) => strategy.id === form.strategy);
   const strategy = keep ? form.strategy : (available[0]?.id ?? "moving_average");
-  return { ...form, mode, strategy };
+  return withStrategy({ ...form, mode }, strategy);
+}
+
+/** Choose a strategy; a different strategy starts from its own default parameters. */
+export function withStrategy(form: BacktestForm, strategy: string): BacktestForm {
+  return strategy === form.strategy ? form : { ...form, strategy, parameters: {} };
+}
+
+/** "fast window 5 · slow window 15" for the parameters a run used. */
+export function describeParameters(parameters: Record<string, number> | undefined) {
+  return Object.entries(parameters ?? {})
+    .map(([name, value]) => `${name.replace(/_/g, " ")} ${value}`)
+    .join(" · ");
 }

@@ -132,6 +132,8 @@ export type MarketDataStatus = {
 };
 
 export type SingleBacktestPayload = {
+  /** The strategy parameters the run used, defaults included. */
+  parameters?: Record<string, number>;
   symbol: string;
   strategy_id: string;
   data_source: string;
@@ -147,6 +149,8 @@ export type SingleBacktestPayload = {
 };
 
 export type WalkForwardBacktestPayload = {
+  /** The strategy parameters the run used, defaults included. */
+  parameters?: Record<string, number>;
   symbol: string;
   strategy_id: string;
   model_type: string | null;
@@ -189,19 +193,21 @@ export type BackgroundJob = {
 export type StrategyMode = "single" | "walk_forward" | "signals";
 
 /** One entry of GET /api/strategies. */
+export type StrategyParameter = {
+  name: string;
+  label: string;
+  kind: "int" | "float";
+  default: number;
+  minimum: number;
+  maximum: number;
+  description: string;
+};
+
 export type StrategyInfo = {
   id: string;
   name: string;
   description: string;
   kind: "rule" | "model";
   modes: StrategyMode[];
-  parameters: {
-    name: string;
-    label: string;
-    kind: "int" | "float";
-    default: number;
-    minimum: number;
-    maximum: number;
-    description: string;
-  }[];
+  parameters: StrategyParameter[];
 };

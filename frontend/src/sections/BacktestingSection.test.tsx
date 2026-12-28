@@ -15,7 +15,13 @@ function Harness({ initial = DEFAULT_BACKTEST_FORM }: { initial?: BacktestForm }
 
 const strategies = {
   strategies: [
-    { id: "moving_average", name: "Moving average crossover", description: "Crossover of two averages.", kind: "rule", modes: ["signals", "single", "walk_forward"], parameters: [] },
+    {
+      id: "moving_average", name: "Moving average crossover", description: "Crossover of two averages.", kind: "rule", modes: ["signals", "single", "walk_forward"],
+      parameters: [
+        { name: "fast_window", label: "Fast window (bars)", kind: "int", default: 20, minimum: 2, maximum: 200, description: "Bars in the fast average." },
+        { name: "slow_window", label: "Slow window (bars)", kind: "int", default: 50, minimum: 3, maximum: 400, description: "Bars in the slow average." },
+      ],
+    },
     { id: "buy_and_hold", name: "Buy and hold", description: "The passive baseline.", kind: "rule", modes: ["single"], parameters: [] },
     { id: "rsi_reversion", name: "RSI mean reversion", description: "A strategy only the API knows about.", kind: "rule", modes: ["single"], parameters: [] },
     { id: "ml_probability", name: "ML probability", description: "Refit per fold.", kind: "model", modes: ["walk_forward"], parameters: [] },
@@ -135,6 +141,59 @@ describe("BacktestingSection", () => {
 
     expect(await screen.findByText("Strategy list unavailable: service starting")).toBeInTheDocument();
     expect(screen.getByLabelText("Strategy")).toHaveValue("moving_average");
+  });
+
+  it("edits a strategy's parameters, sends them, and labels the result with them", async () => {
+    const user = userEvent.setup();
+    const fetchMock = fakeApi({
+      "/api/strategies": { body: strategies },
+      "/api/backtests/run": { body: { ...result, parameters: { fast_window: 5, slow_window: 50 } } },
+    });
+    render(<Harness />);
+
+    const fast = await screen.findByLabelText("Fast window (bars)");
+    expect(fast).toHaveValue(20);
+    expect(screen.getByLabelText("Slow window (bars)")).toHaveAttribute("max", "400");
+    expect(screen.queryByRole("button", { name: "Reset to defaults" })).not.toBeInTheDocument();
+    await user.clear(fast);
+    await user.type(fast, "5");
+    await user.click(screen.getByRole("button", { name: "Run backtest" }));
+
+    expect(await screen.findByText(/moving average \(fast window 5 · slow window 50\)/)).toBeInTheDocument();
+    const backtestCall = fetchMock.mock.calls.find(([input]) => String(input).startsWith("/api/backtests/run"));
+    const sent = new URLSearchParams(String(backtestCall?.[0]).split("?")[1]);
+    expect(JSON.parse(sent.get("parameters") ?? "{}")).toEqual({ fast_window: 5 });
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(screen.getByLabelText("Fast window (bars)")).toHaveValue(20);
+  });
+
+  it("drops edited parameters when another strategy is chosen", async () => {
+    const user = userEvent.setup();
+    fakeApi({ "/api/strategies": { body: strategies } });
+    render(<Harness initial={{ ...DEFAULT_BACKTEST_FORM, parameters: { fast_window: "5" } }} />);
+    expect(await screen.findByLabelText("Fast window (bars)")).toHaveValue(5);
+
+    await user.selectOptions(screen.getByLabelText("Strategy"), "buy_and_hold");
+    expect(screen.queryByRole("group", { name: "Strategy parameters" })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Strategy"), "moving_average");
+    expect(screen.getByLabelText("Fast window (bars)")).toHaveValue(20);
+  });
+
+  it("shows the default moving average beside a customised one in walk-forward folds", async () => {
+    const user = userEvent.setup();
+    const fold = { fold: 1, test_start: "2024-03-01T00:00:00Z", test_end: "2024-03-20T00:00:00Z", metrics: { total_return: 0.05 } };
+    const walkForward = (comparison: object) => ({
+      symbol: "RELIANCE.NS", strategy_id: "moving_average", data_source: "synthetic", fold_count: 1, summary: {},
+      folds: [{ ...fold, comparison }],
+    });
+    fakeApi({ "/api/backtests/walk-forward": { body: walkForward({ moving_average: { total_return: 0.01 }, buy_and_hold: { total_return: 0.02 } }) } });
+    render(<Harness initial={{ ...DEFAULT_BACKTEST_FORM, mode: "walk_forward" }} />);
+
+    await user.click(screen.getByRole("button", { name: "Run walk-forward evaluation" }));
+
+    expect(await screen.findByRole("columnheader", { name: "Moving average" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "1.00%" })).toBeInTheDocument();
   });
 
   it("switches to walk-forward settings and drops strategies it cannot evaluate", async () => {

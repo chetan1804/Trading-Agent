@@ -25,7 +25,7 @@ async def test_run_cpu_bound_returns_results_and_raises_errors() -> None:
     [
         (backtests, "_run_with_metrics", "GET", "/api/backtests/run?synthetic=true", None),
         (backtests, "run_walk_forward", "GET", "/api/backtests/walk-forward?synthetic=true", None),
-        (strategies, "engineer_features", "GET", "/api/strategies/generate?synthetic=true", None),
+        (strategies, "features_for", "GET", "/api/strategies/generate?synthetic=true", None),
         (SignalModelTrainer, "train_with_artifact", "POST", "/api/ml/train", TRAINING),
         (jobs, "execute_job", "POST", "/api/jobs", {"type": "backtest", "synthetic": True}),
     ],

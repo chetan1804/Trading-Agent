@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { StrategyInfo } from "../api/types";
-import { DEFAULT_BACKTEST_FORM, backtestRequestPath, strategiesForMode, thresholdsInvalid, withMode } from "./backtest";
+import { DEFAULT_BACKTEST_FORM, backtestRequestPath, describeParameters, strategiesForMode, thresholdsInvalid, withMode, withStrategy } from "./backtest";
 
 const info = (id: string, modes: StrategyInfo["modes"]): StrategyInfo => ({ id, name: id, description: "", kind: "rule", modes, parameters: [] });
 const STRATEGIES = [info("moving_average", ["single", "walk_forward", "signals"]), info("buy_and_hold", ["single"]), info("registered_model", ["single"]), info("ml_probability", ["walk_forward"])];
@@ -72,6 +72,29 @@ describe("backtestRequestPath", () => {
     });
     expect(params).not.toHaveProperty("commission_rate");
     expect(params).not.toHaveProperty("start_date");
+  });
+});
+
+describe("strategy parameters", () => {
+  it("sends edited parameters as one JSON object and leaves blank ones to their defaults", () => {
+    expect(query(backtestRequestPath(DEFAULT_BACKTEST_FORM)).params.parameters).toBeUndefined();
+    const form = { ...DEFAULT_BACKTEST_FORM, parameters: { fast_window: "5", slow_window: " " } };
+    expect(JSON.parse(query(backtestRequestPath(form)).params.parameters)).toEqual({ fast_window: 5 });
+    const walkForward = { ...form, mode: "walk_forward" as const, parameters: { oversold: "27.5" } };
+    expect(JSON.parse(query(backtestRequestPath(walkForward)).params.parameters)).toEqual({ oversold: 27.5 });
+  });
+
+  it("starts a newly chosen strategy from its defaults", () => {
+    const form = { ...DEFAULT_BACKTEST_FORM, parameters: { fast_window: "5" } };
+    expect(withStrategy(form, "moving_average")).toBe(form);
+    expect(withStrategy(form, "rsi_reversion")).toEqual({ ...form, strategy: "rsi_reversion", parameters: {} });
+    expect(withMode(form, "walk_forward", STRATEGIES).parameters).toEqual({ fast_window: "5" });
+    expect(withMode({ ...form, strategy: "buy_and_hold" }, "walk_forward", STRATEGIES).parameters).toEqual({});
+  });
+
+  it("describes the parameters a run used", () => {
+    expect(describeParameters({ fast_window: 5, slow_window: 15 })).toBe("fast window 5 · slow window 15");
+    expect(describeParameters(undefined)).toBe("");
   });
 });
 

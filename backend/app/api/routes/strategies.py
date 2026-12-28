@@ -4,17 +4,18 @@ from hashlib import sha256
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from trading.broker.order import Order
-from trading.features.feature_pipeline import engineer_features
 from trading.portfolio.manager import PortfolioManager
 from trading.risk.manager import TradeProposal
 from trading.strategies.base import TradingSignal
-from trading.strategies.registry import (
-    STRATEGIES,
-    StrategySpec,
-    UnknownStrategyError,
-    get_strategy,
-)
+from trading.strategies.registry import STRATEGIES
 
+from app.api.strategy_parameters import (
+    ParametersQuery,
+    features_for,
+    parse_parameters_query,
+    resolve_parameters,
+    strategy_spec,
+)
 from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
 from app.core.paper_broker_transaction import PaperBrokerTransaction, paper_broker_transaction
@@ -29,6 +30,11 @@ router = APIRouter(prefix="/api", tags=["strategies"])
 class StrategyRunRequest(BaseModel):
     symbol: SymbolParam = "RELIANCE.NS"
     strategy_id: str = Field(default="moving_average", max_length=64)
+    parameters: dict[str, object] = Field(
+        default_factory=dict,
+        max_length=20,
+        description="Strategy parameters; omitted ones use their defaults.",
+    )
     stop_loss_fraction: float = Field(default=0.02, gt=0, lt=1)
 
 
@@ -51,13 +57,6 @@ async def _get_decision(request: Request, decision_id: str) -> dict[str, object]
         return await StrategyDecisionRepository(session).get(decision_id)
 
 
-def _signal_strategy(strategy_id: str) -> StrategySpec:
-    try:
-        return get_strategy(strategy_id, "signals")
-    except UnknownStrategyError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-
-
 @router.get("/strategies")
 async def list_strategies() -> dict[str, object]:
     """Every strategy, where it can be used, and its parameters with defaults and limits."""
@@ -71,14 +70,19 @@ async def generate_strategy_signals(
     limit: int = Query(default=20, ge=1, le=200),
     synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
     strategy_id: str = Query(default="moving_average", max_length=64),
+    parameters: ParametersQuery = None,
 ) -> dict[str, object]:
-    strategy = _signal_strategy(strategy_id).build()
+    spec = strategy_spec(strategy_id, "signals")
+    strategy_parameters = resolve_parameters(spec, parse_parameters_query(parameters))
+    strategy = spec.build(strategy_parameters)
     market_bars = load_bars(
         request.app.state, symbol.upper(), synthetic=synthetic, synthetic_periods=max(limit, 50)
     )
 
     def calculate_signals() -> list[TradingSignal]:
-        return strategy.generate_signals(engineer_features(market_bars.frame()))
+        return strategy.generate_signals(
+            features_for(market_bars.frame(), spec, strategy_parameters)
+        )
 
     latest = (await run_cpu_bound(calculate_signals))[-limit:]
 
@@ -87,6 +91,7 @@ async def generate_strategy_signals(
         **market_bars.labels(current_time(request.app.state)),
         "count": int(len(latest)),
         "strategy_id": strategy.strategy_id,
+        "parameters": strategy_parameters,
         "signals": [
             {
                 "timestamp": signal.timestamp.isoformat(),
@@ -109,7 +114,9 @@ async def run_strategy(
     symbol = payload.symbol.strip().upper()
     if not symbol:
         raise HTTPException(status_code=422, detail="symbol cannot be blank")
-    strategy = _signal_strategy(payload.strategy_id).build()
+    spec = strategy_spec(payload.strategy_id, "signals")
+    strategy_parameters = resolve_parameters(spec, payload.parameters)
+    strategy = spec.build(strategy_parameters)
     market_bars = stored_bars(request.app.state, symbol)
     if market_bars is None:
         raise HTTPException(
@@ -118,7 +125,7 @@ async def run_strategy(
 
     def evaluate_latest_close() -> tuple[TradingSignal, float]:
         market_data = market_bars.frame()
-        signals = strategy.generate_signals(engineer_features(market_data))
+        signals = strategy.generate_signals(features_for(market_data, spec, strategy_parameters))
         return signals[-1], float(market_data.sort_values("timestamp").iloc[-1]["close"])
 
     signal, entry_price = await run_cpu_bound(evaluate_latest_close)

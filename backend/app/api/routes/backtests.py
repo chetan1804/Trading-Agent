@@ -14,19 +14,25 @@ from trading.backtesting.metrics import (
     infer_periods_per_year,
 )
 from trading.backtesting.walk_forward import WalkForwardConfig, run_walk_forward
-from trading.features.feature_pipeline import engineer_features
 from trading.ml.targets import next_period_direction
 from trading.ml.trainer import SignalModelTrainer
 from trading.strategies.base import Strategy
 from trading.strategies.ml_strategy import MLProbabilityStrategy
 from trading.strategies.registry import (
     BENCHMARK_STRATEGY_IDS,
-    StrategyMode,
+    ParameterValue,
     StrategySpec,
-    UnknownStrategyError,
     get_strategy,
 )
 
+from app.api.strategy_parameters import (
+    ParametersQuery,
+    features_for,
+    is_default,
+    parse_parameters_query,
+    resolve_parameters,
+    strategy_spec,
+)
 from app.api.symbols import SymbolParam
 from app.core.cpu_work import run_cpu_bound
 from app.repositories.models import ModelRegistryRepository
@@ -47,11 +53,13 @@ def _prepare_backtest_data(
     limit: int,
     start_date: date | None,
     end_date: date | None,
+    spec: StrategySpec,
+    parameters: dict[str, ParameterValue],
 ) -> tuple[pd.DataFrame, float]:
     """Return the requested bars with features, and the history's bars per year."""
     # Engineer indicators over the complete history so the requested window
     # retains its warm-up values and can detect crossovers at its boundary.
-    feature_frame = engineer_features(market_bars.frame())
+    feature_frame = features_for(market_bars.frame(), spec, parameters)
     timestamps = pd.to_datetime(feature_frame["timestamp"], utc=True)
     # Use the whole history: the requested window can be shorter than a trading day.
     periods_per_year = infer_periods_per_year(timestamps)
@@ -64,15 +72,10 @@ def _prepare_backtest_data(
     return feature_frame.tail(limit).reset_index(drop=True), periods_per_year
 
 
-def _strategy_spec(strategy_id: str, mode: StrategyMode) -> StrategySpec:
-    try:
-        return get_strategy(strategy_id, mode)
-    except UnknownStrategyError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-
-
-def _require_columns(spec: StrategySpec, data: pd.DataFrame) -> None:
-    missing = sorted(spec.required_columns().difference(data.columns))
+def _require_columns(
+    spec: StrategySpec, data: pd.DataFrame, parameters: dict[str, ParameterValue] | None = None
+) -> None:
+    missing = sorted(spec.required_columns(parameters).difference(data.columns))
     if missing:
         raise HTTPException(
             status_code=422,
@@ -106,6 +109,7 @@ async def run_backtest(
     request: Request,
     symbol: SymbolParam = "RELIANCE.NS",
     strategy_id: str = Query(default="moving_average", max_length=64),
+    parameters: ParametersQuery = None,
     model_version: str | None = None,
     buy_threshold: float = Query(default=0.65, gt=0, le=1),
     sell_threshold: float = Query(default=0.35, ge=0, lt=1),
@@ -122,13 +126,20 @@ async def run_backtest(
 ) -> dict[str, object]:
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
-    spec = _strategy_spec(strategy_id, "single")
+    spec = strategy_spec(strategy_id, "single")
+    strategy_parameters = resolve_parameters(spec, parse_parameters_query(parameters))
     symbol_upper = symbol.upper()
     market_bars = load_bars(
         request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=max(limit, 120)
     )
     run_data, periods_per_year = await run_cpu_bound(
-        _prepare_backtest_data, market_bars, limit, start_date, end_date
+        _prepare_backtest_data,
+        market_bars,
+        limit,
+        start_date,
+        end_date,
+        spec,
+        strategy_parameters,
     )
     if run_data.empty:
         raise HTTPException(status_code=422, detail="no market bars fall within the selected range")
@@ -181,8 +192,8 @@ async def run_backtest(
             model_version=model.model_version,
         )
     else:
-        _require_columns(spec, run_data)
-        selected_strategy = spec.build()
+        _require_columns(spec, run_data, strategy_parameters)
+        selected_strategy = spec.build(strategy_parameters)
 
     benchmarks = [get_strategy(benchmark_id) for benchmark_id in BENCHMARK_STRATEGY_IDS]
     for benchmark in benchmarks:
@@ -201,6 +212,7 @@ async def run_backtest(
         "strategy_id": (
             f"registered_model:{model.model_version}" if spec.id == "registered_model" else spec.id
         ),
+        "parameters": strategy_parameters,
         **market_bars.labels(current_time(request.app.state)),
         "initial_cash": float(result.initial_cash),
         "ending_cash": float(result.ending_cash),
@@ -251,6 +263,7 @@ async def walk_forward_backtest(
     step_size: int = Query(default=63, ge=1),
     initial_cash: float = Query(default=100000.0, gt=0),
     strategy_id: str = Query(default="moving_average", max_length=64),
+    parameters: ParametersQuery = None,
     model_type: Literal["logistic_regression", "random_forest"] = "logistic_regression",
     buy_threshold: float = Query(default=0.65, gt=0, le=1),
     sell_threshold: float = Query(default=0.35, ge=0, lt=1),
@@ -258,18 +271,20 @@ async def walk_forward_backtest(
     take_profit_fraction: float | None = Query(default=None, gt=0, le=1),
     synthetic: bool = Query(default=False, description="Use illustrative synthetic bars"),
 ) -> dict[str, object]:
-    spec = _strategy_spec(strategy_id, "walk_forward")
+    spec = strategy_spec(strategy_id, "walk_forward")
+    strategy_parameters = resolve_parameters(spec, parse_parameters_query(parameters))
     symbol_upper = symbol.upper()
     market_bars = load_bars(
         request.app.state, symbol_upper, synthetic=synthetic, synthetic_periods=limit
     )
 
     def prepare_data() -> pd.DataFrame:
-        return engineer_features(market_bars.frame()).tail(limit).reset_index(drop=True)
+        featured = features_for(market_bars.frame(), spec, strategy_parameters)
+        return featured.tail(limit).reset_index(drop=True)
 
     featured_data = await run_cpu_bound(prepare_data)
     if spec.kind == "rule":
-        _require_columns(spec, featured_data)
+        _require_columns(spec, featured_data, strategy_parameters)
     config = WalkForwardConfig(
         training_window=training_window,
         validation_window=validation_window,
@@ -284,7 +299,7 @@ async def walk_forward_backtest(
 
     def build_strategy(training: pd.DataFrame, validation: pd.DataFrame):
         if spec.kind == "rule":
-            return spec.build()
+            return spec.build(strategy_parameters)
 
         # The final training label uses the first validation close. At the end
         # of validation, that outcome is known; no test rows enter model fitting.
@@ -346,12 +361,20 @@ async def walk_forward_backtest(
             "mean_sharpe_ratio": statistics.mean(sharpes) if sharpes else 0.0,
         }
 
+    # A benchmark is reported beside the selected strategy unless it is the same
+    # strategy with the same (default) parameters.
+    def is_selected(benchmark: str) -> bool:
+        return benchmark == spec.id and is_default(spec, strategy_parameters)
+
     summary_metrics: dict[str, list[dict[str, float | int | None]]] = {
         spec.id: [_finite_metrics(fold.metrics) for fold in result.folds]
     }
     for benchmark in BENCHMARK_STRATEGY_IDS:
-        if benchmark != spec.id:
-            summary_metrics[benchmark] = [
+        if not is_selected(benchmark):
+            # The selected strategy keeps its id; a customised copy's default is
+            # reported as, e.g., moving_average_default.
+            key = f"{benchmark}_default" if benchmark == spec.id else benchmark
+            summary_metrics[key] = [
                 _finite_metrics(fold.comparison[benchmark])
                 for fold in result.folds
                 if benchmark in fold.comparison
@@ -361,6 +384,7 @@ async def walk_forward_backtest(
         "symbol": result.symbol,
         **market_bars.labels(current_time(request.app.state)),
         "strategy_id": spec.id,
+        "parameters": strategy_parameters,
         "model_type": model_type if spec.id == "ml_probability" else None,
         "fold_count": len(result.folds),
         "summary": {name: summarize(metrics) for name, metrics in summary_metrics.items()},
@@ -377,7 +401,7 @@ async def walk_forward_backtest(
                 "comparison": {
                     strategy: _finite_metrics(strategy_metrics)
                     for strategy, strategy_metrics in fold.comparison.items()
-                    if strategy != spec.id
+                    if not is_selected(strategy)
                 },
             }
             for fold in result.folds

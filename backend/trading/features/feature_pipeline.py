@@ -1,3 +1,5 @@
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -90,6 +92,39 @@ def engineer_features(
         .sort_values(["symbol", "timestamp"], kind="stable")
         .reset_index(drop=True)
     )
+
+
+# Close-based columns a strategy can ask for with any window, and how to compute them.
+_WINDOWED_COLUMNS = {
+    "sma": simple_moving_average,
+    "rsi": relative_strength_index,
+    "return": lambda close, window: close.pct_change(periods=window, fill_method=None),
+}
+_WINDOWED_COLUMN = re.compile(r"^(sma|rsi|return)_([1-9][0-9]*)$")
+
+
+def add_strategy_columns(featured: pd.DataFrame, columns: Iterable[str]) -> pd.DataFrame:
+    """Add the windowed columns in ``columns`` that ``featured`` lacks.
+
+    Strategies with non-default windows read columns such as ``sma_10`` or
+    ``rsi_7`` that :func:`engineer_features` does not build by default. Each is
+    computed per symbol, in time order, from trailing closes only. Columns that
+    are present are left alone; a missing column of another kind raises
+    ValueError.
+    """
+    missing = sorted(set(columns).difference(featured.columns))
+    if not missing:
+        return featured
+    unknown = [column for column in missing if not _WINDOWED_COLUMN.match(column)]
+    if unknown:
+        raise ValueError(f"cannot compute feature columns: {', '.join(unknown)}")
+    result = featured.sort_values(["symbol", "timestamp"], kind="stable").copy()
+    closes = result.groupby("symbol", sort=False)["close"]
+    for column in missing:
+        kind, window = _WINDOWED_COLUMN.match(column).groups()  # type: ignore[union-attr]
+        calculate = _WINDOWED_COLUMNS[kind]
+        result[column] = closes.transform(lambda close, c=calculate, w=int(window): c(close, w))
+    return result.reset_index(drop=True)
 
 
 def _engineer_symbol(data: pd.DataFrame, config: FeatureConfig) -> pd.DataFrame:
