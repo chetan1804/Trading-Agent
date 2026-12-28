@@ -2,7 +2,7 @@ import ipaddress
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from trading.market.symbols import parse_watchlist
 
@@ -33,6 +33,23 @@ class Settings(BaseSettings):
     # Comma-separated .NS/.BO symbols the worker refreshes from Yahoo Finance after
     # each session and monitoring checks for staleness. Empty: no daily refresh.
     market_data_watchlist: str = ""
+    # LLM research through the Anthropic API. Off by default: with it off, or
+    # when a call fails, the platform uses its rule-based research instead.
+    # Credentials: ANTHROPIC_API_KEY, or the Anthropic SDK's own sources (for
+    # example an `ant auth login` profile) when it is empty.
+    llm_enabled: bool = False
+    llm_model: str = Field(default="claude-opus-5-6", min_length=1, max_length=100)
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    llm_max_tokens: int = Field(default=16_000, ge=256, le=64_000)
+    llm_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    anthropic_api_key: SecretStr | None = None
+
+    @field_validator("anthropic_api_key", mode="before")
+    @classmethod
+    def blank_api_key_is_unset(cls, value: object) -> object:
+        # Docker Compose passes unset variables through as empty strings.
+        return None if isinstance(value, str) and not value.strip() else value
 
     @property
     def watchlist(self) -> list[str]:

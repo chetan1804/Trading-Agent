@@ -168,6 +168,7 @@ Market updates match existing orders only; they do not create orders. Bar timest
 
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
+| `GET` | `/api/ai/status` | Whether LLM research is on (`LLM_ENABLED`), its model and effort, and whether an API key is configured. Never returns the key. | Key when enabled |
 | `POST` | `/api/ai/research` | Deterministic summary of caller-supplied snapshot, headlines, and excerpts. | Key when enabled |
 | `POST` | `/api/ai/sentiment` | Rule-based sentiment summary of supplied headlines. | Key when enabled |
 | `POST` | `/api/ai/rag` | Chunked lexical retrieval with citations for supplied document excerpts or source objects. | Key when enabled |

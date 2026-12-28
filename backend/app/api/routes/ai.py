@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from trading.ai.rag import RAGResearchAssistant
 from trading.ai.research import MarketResearchAssistant
@@ -30,6 +30,21 @@ class RAGRequest(BaseModel):
 class SentimentRequest(BaseModel):
     symbol: SymbolParam
     headlines: list[str] = Field(default_factory=list)
+
+
+@router.get("/ai/status")
+async def ai_status(request: Request) -> dict[str, object]:
+    """Whether LLM research is on, and which model it uses. Never shows credentials."""
+    settings = request.app.state.settings
+    client = getattr(request.app.state, "llm_client", None)
+    return {
+        "llm_enabled": client is not None,
+        "model": client.model if client is not None else None,
+        "effort": settings.llm_effort if client is not None else None,
+        "api_key_configured": settings.anthropic_api_key is not None,
+        "fallback": "rule_based",
+        "note": "LLM output is research only; it never places, approves or changes orders.",
+    }
 
 
 @router.post("/ai/research")

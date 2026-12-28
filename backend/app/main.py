@@ -49,6 +49,7 @@ from app.repositories.paper_equity import PaperEquityRepository
 from app.repositories.paper_executions import PaperExecutionRepository
 from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.paper_portfolio import PaperPortfolioRepository
+from app.services.llm import build_llm_client
 from app.services.market_data_refresh import VERSIONS_KEY, reload_changed_symbols
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await application.state.redis_client.aclose()
             await application.state.database_engine.dispose()
+            llm_client = getattr(application.state, "llm_client", None)
+            if llm_client is not None:
+                await llm_client.aclose()
 
     application = FastAPI(
         title="AI Automated Trading Platform",
@@ -223,6 +227,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.strategy_decisions: dict[str, dict[str, object]] = {}
     application.state.paper_order_lock = asyncio.Lock()
     application.state.audit_events = []
+    # None while LLM_ENABLED is false; research then uses its rule-based path.
+    application.state.llm_client = build_llm_client(app_settings)
 
     @application.middleware("http")
     async def rate_limit_api(request, call_next):
