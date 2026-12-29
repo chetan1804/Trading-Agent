@@ -55,12 +55,28 @@ export type DashboardPayload = {
   };
 };
 
+export type ResearchClaim = { text: string; citations: string[] };
+
+export type ResearchSource = { id: string; kind: "market_snapshot" | "news" | "document"; text: string };
+
+export type ResearchGeneration = {
+  engine: "llm" | "rule_based";
+  llm_status: string;
+  model: string | null;
+  detail: string | null;
+  refusal_category: string | null;
+};
+
 export type ResearchReport = {
   symbol: string;
   provider: string;
   summary: string;
-  risks: string[];
-  highlights: string[];
+  summary_citations: string[];
+  highlights: ResearchClaim[];
+  risks: ResearchClaim[];
+  confidence: string;
+  sources: ResearchSource[];
+  generation: ResearchGeneration;
 };
 
 export type AgentReport = {

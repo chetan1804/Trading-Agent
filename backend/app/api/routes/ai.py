@@ -1,19 +1,25 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from trading.ai.rag import RAGResearchAssistant
-from trading.ai.research import MarketResearchAssistant
 from trading.ai.sentiment import SentimentAnalyzer
 
 from app.api.symbols import SymbolParam
+from app.services.research import research_brief
 
 router = APIRouter(prefix="/api", tags=["ai"])
+
+# Each item becomes a source in the LLM prompt, so keep them bounded.
+Headline = Annotated[str, Field(max_length=1_000)]
+DocumentExcerpt = Annotated[str, Field(max_length=8_000)]
 
 
 class AIResearchRequest(BaseModel):
     symbol: SymbolParam
     market_snapshot: dict[str, object] = Field(default_factory=dict)
-    news: list[str] = Field(default_factory=list, max_length=100)
-    documents: list[str] = Field(default_factory=list, max_length=100)
+    news: list[Headline] = Field(default_factory=list, max_length=100)
+    documents: list[DocumentExcerpt] = Field(default_factory=list, max_length=100)
 
 
 class RAGSource(BaseModel):
@@ -48,13 +54,14 @@ async def ai_status(request: Request) -> dict[str, object]:
 
 
 @router.post("/ai/research")
-async def ai_research(request: AIResearchRequest) -> dict[str, object]:
-    assistant = MarketResearchAssistant.default()
-    return assistant.generate_report(
-        symbol=request.symbol,
-        market_snapshot=request.market_snapshot,
-        news=request.news,
-        documents=request.documents,
+async def ai_research(body: AIResearchRequest, request: Request) -> dict[str, object]:
+    """A research brief citing numbered sources: Claude when on, otherwise rule-based."""
+    return await research_brief(
+        getattr(request.app.state, "llm_client", None),
+        symbol=body.symbol,
+        market_snapshot=body.market_snapshot,
+        news=body.news,
+        documents=body.documents,
     )
 
 

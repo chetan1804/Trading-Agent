@@ -234,7 +234,8 @@ class Generation:
     """How a result was produced, for API responses and the audit log."""
 
     engine: Literal["llm", "rule_based"]
-    llm_status: LLMStatus | Literal["disabled"]
+    # "skipped": the LLM is on but the caller chose not to call it (nothing to ask).
+    llm_status: LLMStatus | Literal["disabled", "skipped"]
     model: str | None = None
     detail: str | None = None
     refusal_category: str | None = None

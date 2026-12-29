@@ -41,7 +41,7 @@ flowchart LR
     Portfolio --> API
 ```
 
-The dashboard is read-only. It displays API snapshots and does not create, submit, or fill orders. Market research and the research agent only use information supplied in the request; they do not fetch market news or call an LLM.
+The dashboard is read-only. It displays API snapshots and does not create, submit, or fill orders. Market research and the research agent only use information supplied in the request; they do not fetch market news. Market research can call Claude when `LLM_ENABLED` is on: the answer must cite the numbered sources it was given, and the server falls back to the local brief when it does not. The research agent does not call an LLM.
 
 ## Data and research flow
 

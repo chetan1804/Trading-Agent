@@ -19,6 +19,7 @@
 .strategy-parameters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:9px;align-items:end}
 .strategy-parameters .research-muted{grid-column:1/-1;margin:0}
 .link-button{background:none;border:0;padding:0;color:#62d6a0;font-size:12px;cursor:pointer;justify-self:start;text-decoration:underline}
+.citations{white-space:nowrap}.citation{color:#78dbaa;font-size:10px;margin-left:3px;text-decoration:none}.citation:hover{text-decoration:underline}.research-sources{padding-left:0!important;list-style:none}.research-sources li{margin-bottom:5px;overflow-wrap:anywhere}.research-sources strong{color:#78dbaa;margin-right:4px}
 .backtest-comparison{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:12px;border:1px solid #25313d;border-radius:6px;padding:10px 12px}.backtest-comparison span{font-size:10px;color:var(--muted);margin-right:auto}.backtest-comparison strong{font-size:10px;color:#c9d5df}
 @media(max-width:1000px){.backtest-layout{grid-template-columns:1fr}}
 @media(max-width:650px){.backtest-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.backtest-costs{grid-template-columns:1fr}}

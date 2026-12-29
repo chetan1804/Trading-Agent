@@ -169,7 +169,7 @@ Market updates match existing orders only; they do not create orders. Bar timest
 | Method | Path | Description | Access |
 | --- | --- | --- | --- |
 | `GET` | `/api/ai/status` | Whether LLM research is on (`LLM_ENABLED`), its model and effort, and whether an API key is configured. Never returns the key. | Key when enabled |
-| `POST` | `/api/ai/research` | Deterministic summary of caller-supplied snapshot, headlines, and excerpts. | Key when enabled |
+| `POST` | `/api/ai/research` | Research brief from the caller's snapshot, headlines (up to 1,000 characters each) and excerpts (up to 8,000), numbered as sources S1, S2, .... Written by Claude when `LLM_ENABLED` is on, otherwise by local rules. `summary_citations` and each highlight's and risk's `citations` name source ids, and Claude's answer is used only if every id exists. `generation` reports the engine, `llm_status` (`ok`, `disabled`, `skipped`, `refused`, `incomplete`, `invalid_output`, `error`), model, reason and tokens. | Key when enabled |
 | `POST` | `/api/ai/sentiment` | Rule-based sentiment summary of supplied headlines. | Key when enabled |
 | `POST` | `/api/ai/rag` | Chunked lexical retrieval with citations for supplied document excerpts or source objects. | Key when enabled |
 | `POST` | `/api/agents/run` | Deterministic research workflow returning supplied data, indicators, observations, risks, uncertainties, sources, and a non-binding analysis. | Key when enabled |

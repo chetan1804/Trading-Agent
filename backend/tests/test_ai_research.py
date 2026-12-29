@@ -51,5 +51,6 @@ def test_ai_research_handles_missing_and_invalid_snapshot_values() -> None:
     payload = response.json()
     assert payload["symbol"] == "DEMO"
     assert "neutral momentum" in payload["summary"]
-    assert "Headline: Strong demand" in payload["highlights"]
-    assert any("Recent change is unavailable" in risk for risk in payload["risks"])
+    assert "Headline: Strong demand" in [item["text"] for item in payload["highlights"]]
+    assert any("Recent change is unavailable" in risk["text"] for risk in payload["risks"])
+    assert payload["generation"]["llm_status"] == "disabled"
