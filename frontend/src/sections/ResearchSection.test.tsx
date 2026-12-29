@@ -41,7 +41,7 @@ describe("ResearchSection", () => {
   it("shows Claude's brief with citations linked to numbered sources", async () => {
     const fetchMock = await generate(report());
 
-    expect(sentBody(fetchMock, "/api/ai/research")).toMatchObject({ news: ["Reliance wins a retail contract."] });
+    expect(sentBody(fetchMock, "/api/ai/research")).toMatchObject({ news: ["Reliance wins a retail contract."], use_stored_data: true });
     expect(screen.getByText("Claude · claude-opus-5-6")).toBeInTheDocument();
     expect(screen.getByText("Confidence: medium")).toBeInTheDocument();
     const highlight = screen.getByText("A retail contract was announced.").closest("li") as HTMLElement;
@@ -71,5 +71,38 @@ describe("ResearchSection", () => {
 
     expect(screen.getByText("Rule-based")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("lists stored bars and stored news with their dates and freshness", async () => {
+    await generate(report({
+      sources: [
+        { id: "S1", kind: "market_data", text: "Stored daily bars for RELIANCE.NS.", meta: { origin: "stored_bars" } },
+        { id: "S2", kind: "news", text: "Refinery restarts.", meta: { origin: "stored_news", source: "wire", published_at: "2026-12-23T04:00:00+00:00" } },
+      ],
+      data_used: {
+        stored_data: true,
+        market_data: { data_source: "yahoo", delayed: true, freshness: { last_bar_date: "2026-12-24", sessions_behind: 2, stale: true } },
+        stored_bars: 300,
+        stored_news: 1,
+        news_status: "ok",
+      },
+    }));
+
+    expect(screen.getByText("300 stored bars to 2026-12-24 (yahoo, delayed, stale, 2 session(s) behind) · 1 stored headlines")).toBeInTheDocument();
+    expect(document.getElementById("research-source-S1")).toHaveTextContent("S1 Stored bars Stored daily bars");
+    expect(document.getElementById("research-source-S2")).toHaveTextContent("S2 Headline (stored news, wire, 2026-12-23) Refinery restarts.");
+  });
+
+  it("can leave stored data out", async () => {
+    const user = userEvent.setup();
+    const fetchMock = fakeApi({ "/api/ai/research": { body: report({ data_used: { stored_data: false } }) } });
+    render(<ResearchSection backtestForm={DEFAULT_BACKTEST_FORM} />);
+
+    await user.click(screen.getByLabelText("Use stored bars, indicators and news"));
+    await user.click(screen.getByRole("button", { name: "Generate summary" }));
+    await screen.findByText("RELIANCE.NS research brief");
+
+    expect(sentBody(fetchMock, "/api/ai/research")).toMatchObject({ use_stored_data: false });
+    expect(screen.queryByText(/stored bars to/)).not.toBeInTheDocument();
   });
 });

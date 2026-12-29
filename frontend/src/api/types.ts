@@ -57,7 +57,20 @@ export type DashboardPayload = {
 
 export type ResearchClaim = { text: string; citations: string[] };
 
-export type ResearchSource = { id: string; kind: "market_snapshot" | "news" | "document"; text: string };
+export type ResearchSource = {
+  id: string;
+  kind: "market_data" | "indicators" | "market_snapshot" | "news" | "document";
+  text: string;
+  meta?: { origin?: string; source?: string | null; published_at?: string | null };
+};
+
+export type ResearchDataUsed = {
+  stored_data: boolean;
+  market_data?: { data_source: string; delayed: boolean; freshness: { last_bar_date: string; sessions_behind: number; stale: boolean } | null } | null;
+  stored_bars?: number;
+  stored_news?: number;
+  news_status?: string;
+};
 
 export type ResearchGeneration = {
   engine: "llm" | "rule_based";
@@ -77,6 +90,7 @@ export type ResearchReport = {
   confidence: string;
   sources: ResearchSource[];
   generation: ResearchGeneration;
+  data_used?: ResearchDataUsed;
 };
 
 export type AgentReport = {

@@ -7,6 +7,7 @@ from trading.ai.sentiment import SentimentAnalyzer
 
 from app.api.symbols import SymbolParam
 from app.services.research import research_brief
+from app.services.research_context import load_stored_context
 
 router = APIRouter(prefix="/api", tags=["ai"])
 
@@ -20,6 +21,8 @@ class AIResearchRequest(BaseModel):
     market_snapshot: dict[str, object] = Field(default_factory=dict)
     news: list[Headline] = Field(default_factory=list, max_length=100)
     documents: list[DocumentExcerpt] = Field(default_factory=list, max_length=100)
+    # Add the symbol's stored bars, indicators and recent news as sources.
+    use_stored_data: bool = True
 
 
 class RAGSource(BaseModel):
@@ -56,12 +59,15 @@ async def ai_status(request: Request) -> dict[str, object]:
 @router.post("/ai/research")
 async def ai_research(body: AIResearchRequest, request: Request) -> dict[str, object]:
     """A research brief citing numbered sources: Claude when on, otherwise rule-based."""
+    symbol = body.symbol.strip().upper()
+    stored = await load_stored_context(request.app.state, symbol) if body.use_stored_data else None
     return await research_brief(
         getattr(request.app.state, "llm_client", None),
         symbol=body.symbol,
         market_snapshot=body.market_snapshot,
         news=body.news,
         documents=body.documents,
+        stored=stored,
     )
 
 

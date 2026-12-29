@@ -1,7 +1,8 @@
 """Research briefs written by Claude, citing numbered sources, with a rule-based fallback.
 
-The caller's inputs become numbered sources (S1, S2, ...): the market snapshot's
-numbers, each headline and each document excerpt. Claude is asked for JSON in
+Stored data and the caller's inputs become numbered sources (S1, S2, ...): price
+action and indicators from the stored bars, the caller's snapshot numbers, each
+headline (the caller's, then stored news) and each document excerpt. Claude is asked for JSON in
 which every claim lists the ids it rests on, and the server checks the answer
 before using it: a citation to an id that was never given, a summary or highlight
 without a citation, or text that reads as a trading instruction makes the answer
@@ -18,14 +19,15 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from trading.ai.research import MarketResearchAssistant
 
 from app.services.llm import Generation, LLMClient, LLMRequest, LLMResult, complete_or_fallback
+from app.services.research_context import StoredContext
 
-SourceKind = Literal["market_snapshot", "news", "document"]
+SourceKind = Literal["market_data", "indicators", "market_snapshot", "news", "document"]
 
 MAX_CLAIMS = 6
 MAX_CLAIM_CHARS = 600
@@ -46,6 +48,13 @@ least one citation. A risk may have no citation when it is about missing data.
 - Describe, don't advise: no buy, sell, hold or short recommendations, price \
 targets, position sizes, entry or exit levels, or orders of any kind.
 - If the sources are thin or conflict, say so in the risks and lower the confidence.
+- Source kinds: market_data and indicators are computed from this platform's \
+stored daily bars (delayed end-of-day data, not live prices); market_snapshot is \
+typed in by the user; news is a headline, from the user or from stored news; \
+document is an excerpt the user supplied.
+- If a market_data source says the bars are stale, say so in the risks. If the \
+user's snapshot disagrees with the stored bars, point that out.
+- Indicators describe the past; don't present them as forecasts.
 - Prices are in INR unless a source says otherwise.
 - Keep it brief: a summary of two to four sentences, at most 6 highlights and 6 risks."""
 
@@ -93,25 +102,115 @@ class Source:
     id: str
     kind: SourceKind
     text: str
+    # Where it came from, for the reader: news source and date, bar dates and so on.
+    meta: dict[str, Any] = field(default_factory=dict)
 
-    def as_dict(self) -> dict[str, str]:
-        return {"id": self.id, "kind": self.kind, "text": self.text}
+    def as_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "kind": self.kind, "text": self.text, "meta": self.meta}
 
 
 def build_sources(
-    market_snapshot: dict[str, Any], news: list[str], documents: list[str]
+    market_snapshot: dict[str, Any],
+    news: list[str],
+    documents: list[str],
+    stored: StoredContext | None = None,
 ) -> list[Source]:
-    """Number the inputs. Only the snapshot's price, change and volume are used."""
-    sources: list[Source] = []
+    """Number stored data and the inputs. Only the snapshot's price, change and volume are used."""
+    entries: list[tuple[SourceKind, str, dict[str, Any]]] = []
+    if stored is not None and stored.market is not None:
+        meta = {"origin": "stored_bars", **(stored.labels or {})}
+        entries.append(("market_data", _market_text(stored.market, stored.labels), meta))
+        indicators = _indicator_text(stored.market)
+        if indicators:
+            entries.append(("indicators", indicators, {"origin": "stored_bars"}))
     snapshot = _snapshot_text(market_snapshot)
     if snapshot:
-        sources.append(Source("S1", "market_snapshot", snapshot))
-    for kind, items in (("news", news), ("document", documents)):
-        for item in items:
-            text = item.strip()
-            if text:
-                sources.append(Source(f"S{len(sources) + 1}", kind, text))
-    return sources
+        entries.append(("market_snapshot", snapshot, {"origin": "caller"}))
+    seen: set[str] = set()
+    for item in news:
+        text = item.strip()
+        if text and text.casefold() not in seen:
+            seen.add(text.casefold())
+            entries.append(("news", text, {"origin": "caller"}))
+    for article in stored.news if stored is not None else []:
+        text = str(article.get("headline", "")).strip()
+        if text and text.casefold() not in seen:
+            seen.add(text.casefold())
+            meta = {
+                "origin": "stored_news",
+                "source": article.get("source"),
+                "published_at": article.get("published_at"),
+            }
+            entries.append(("news", text, meta))
+    for item in documents:
+        text = item.strip()
+        if text:
+            entries.append(("document", text, {"origin": "caller"}))
+    return [
+        Source(f"S{index}", kind, text, meta)
+        for index, (kind, text, meta) in enumerate(entries, start=1)
+    ]
+
+
+def _market_text(market: dict[str, Any], labels: dict[str, Any] | None) -> str:
+    labels = labels or {}
+    fresh = labels.get("freshness") or {}
+    data_source = labels.get("data_source", "unknown")
+    parts = [
+        f"Stored daily bars for {market['symbol']} (source: {data_source}; "
+        f"delayed end-of-day data; {market['bar_count']} bars from {market['first_bar_date']} "
+        f"to {market['last_bar_date']})."
+    ]
+    if fresh:
+        behind = fresh.get("sessions_behind", 0)
+        parts.append(
+            f"Last completed session {fresh.get('last_completed_session')}; the bars are "
+            + (f"STALE, {behind} session(s) behind." if fresh.get("stale") else "up to date.")
+        )
+    parts.append(f"Last close INR {market['last_close']:,.2f} on {market['last_bar_date']}.")
+    for key, label in (
+        ("change_1d_pct", "Change from the previous close"),
+        ("return_5d_pct", "5-session return"),
+        ("return_20d_pct", "20-session return"),
+    ):
+        if key in market:
+            parts.append(f"{label} {market[key]:+.2f}%.")
+    if "range_high" in market and "range_low" in market:
+        parts.append(
+            f"High and low over the last {market['range_sessions']} sessions: "
+            f"INR {market['range_high']:,.2f} and INR {market['range_low']:,.2f}."
+        )
+    if "volume" in market:
+        volume = f"Latest volume {market['volume']:,.0f}"
+        if "avg_volume_20" in market:
+            volume += f"; 20-session average {market['avg_volume_20']:,.0f}"
+        parts.append(volume + ".")
+    return " ".join(parts)
+
+
+def _indicator_text(market: dict[str, Any]) -> str:
+    parts = []
+    if "rsi_14" in market:
+        parts.append(f"RSI(14) {market['rsi_14']:.1f}")
+    for key, label in (("sma_20", "SMA(20)"), ("sma_50", "SMA(50)"), ("ema_20", "EMA(20)")):
+        if key in market:
+            side = "above" if market["last_close"] > market[key] else "at or below"
+            parts.append(f"{label} INR {market[key]:,.2f} (close {side} it)")
+    if "macd_line" in market:
+        parts.append(f"MACD line {market['macd_line']:+.2f}")
+    if "atr_14" in market:
+        parts.append(f"ATR(14) INR {market['atr_14']:,.2f}")
+    if "volatility_20_pct" in market:
+        parts.append(
+            f"20-session standard deviation of daily returns {market['volatility_20_pct']:.2f}%"
+        )
+    if not parts:
+        return ""
+    return (
+        f"Indicators computed from the stored bars as of {market['last_bar_date']}: "
+        + "; ".join(parts)
+        + "."
+    )
 
 
 def _snapshot_text(snapshot: dict[str, Any]) -> str:
@@ -203,32 +302,73 @@ def rule_based_brief(
     symbol: str,
     market_snapshot: dict[str, Any],
     sources: list[Source],
-    news: list[str],
     documents: list[str],
+    stored: StoredContext | None = None,
 ) -> dict[str, Any]:
-    """The local brief, with its lines tied to the sources they come from."""
+    """The local brief, with its lines tied to the sources they come from.
+
+    Stored bars fill the price, change and volume the caller left out, as in the
+    research agent; each line cites whichever source its number came from.
+    """
+    caller_id = next((s.id for s in sources if s.kind == "market_snapshot"), None)
+    stored_id = next((s.id for s in sources if s.kind == "market_data"), None)
+    snapshot: dict[str, Any] = {}
+    field_ids: dict[str, str | None] = {}
+    market = stored.market if stored is not None and stored.market else {}
+    for field_name, stored_key in (
+        ("price", "last_close"),
+        ("change_pct", "change_1d_pct"),
+        ("volume", "volume"),
+    ):
+        if _finite(market_snapshot.get(field_name)) is not None:
+            snapshot[field_name] = market_snapshot[field_name]
+            field_ids[field_name] = caller_id
+        elif stored_key in market:
+            snapshot[field_name] = market[stored_key]
+            field_ids[field_name] = stored_id
+    news_sources = [s for s in sources if s.kind == "news"]
     report = MarketResearchAssistant.default().generate_report(
-        symbol=symbol, market_snapshot=market_snapshot, news=news, documents=documents
+        symbol=symbol,
+        market_snapshot=snapshot,
+        news=[s.text for s in news_sources],
+        documents=documents,
     )
-    snapshot_ids = [s.id for s in sources if s.kind == "market_snapshot"]
-    first_news = [s.id for s in sources if s.kind == "news"][:1]
+    first_news = [s.id for s in news_sources][:1]
     first_document = [s.id for s in sources if s.kind == "document"][:1]
+
+    def ids(*fields: str) -> list[str]:
+        return [i for i in dict.fromkeys(field_ids.get(f) for f in fields) if i]
+
     prefixes = {
-        "Price:": snapshot_ids,
-        "Change:": snapshot_ids,
-        "Volume:": snapshot_ids,
+        "Price:": ids("price"),
+        "Change:": ids("change_pct"),
+        "Volume:": ids("volume"),
         "Headline:": first_news,
         "Context:": first_document,
     }
 
     def cite(line: str) -> list[str]:
-        return next((ids for prefix, ids in prefixes.items() if line.startswith(prefix)), [])
+        return next((i for prefix, i in prefixes.items() if line.startswith(prefix)), [])
 
+    risks = [{"text": line, "citations": []} for line in report["risks"]]
+    fresh = (stored.labels or {}).get("freshness") if stored is not None else None
+    if fresh and fresh.get("stale") and stored_id:
+        risks.insert(
+            0,
+            {
+                "text": (
+                    f"Stored bars end on {fresh['last_bar_date']}, "
+                    f"{fresh['sessions_behind']} session(s) behind; sync them before relying "
+                    "on these numbers."
+                ),
+                "citations": [stored_id],
+            },
+        )
     return {
         "summary": report["summary"],
-        "summary_citations": snapshot_ids + first_news + first_document,
+        "summary_citations": ids("price", "change_pct", "volume") + first_news + first_document,
         "highlights": [{"text": line, "citations": cite(line)} for line in report["highlights"]],
-        "risks": [{"text": line, "citations": []} for line in report["risks"]],
+        "risks": risks,
         "confidence": report["confidence"],
     }
 
@@ -240,14 +380,18 @@ async def research_brief(
     market_snapshot: dict[str, Any],
     news: list[str],
     documents: list[str],
+    stored: StoredContext | None = None,
 ) -> dict[str, Any]:
-    """A cited research brief from Claude when it is on and answers well, else rule-based."""
+    """A cited research brief from Claude when it is on and answers well, else rule-based.
+
+    ``stored`` is the symbol's stored bars and news; None leaves them out.
+    """
     symbol = symbol.strip().upper()
-    sources = build_sources(market_snapshot, news, documents)
+    sources = build_sources(market_snapshot, news, documents, stored)
     source_ids = {source.id for source in sources}
 
     def fallback() -> dict[str, Any]:
-        return rule_based_brief(symbol, market_snapshot, sources, news, documents)
+        return rule_based_brief(symbol, market_snapshot, sources, documents, stored)
 
     if client is not None and not sources:
         # Nothing to ground a brief in: don't pay for a call.
@@ -279,6 +423,7 @@ async def research_brief(
         **brief,
         "sources": [source.as_dict() for source in sources],
         "market_snapshot": market_snapshot,
+        "data_used": stored.data_used() if stored is not None else {"stored_data": False},
         "generation": generation.as_dict(),
-        "note": "Research only, from the supplied sources; not a trading instruction.",
+        "note": "Research only, from the listed sources; not a trading instruction.",
     }

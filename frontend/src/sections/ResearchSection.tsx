@@ -5,7 +5,7 @@ import { apiFetch, ensureOk, errorMessage } from "../api/client";
 import type { AgentReport, ResearchClaim, ResearchReport } from "../api/types";
 import { EmptyState } from "../components/common";
 import type { BacktestForm } from "../lib/backtest";
-import { DEFAULT_RESEARCH_INPUTS, engineLabel, fallbackReason, researchPayload, sourceKindLabel } from "../lib/research";
+import { DEFAULT_RESEARCH_INPUTS, engineLabel, fallbackReason, researchPayload, sourceDetail, sourceKindLabel, storedDataLine } from "../lib/research";
 import type { ResearchInputs } from "../lib/research";
 import { JobPanel } from "./JobPanel";
 
@@ -33,6 +33,7 @@ function ClaimList({ claims }: { claims: ResearchClaim[] }) {
 export function ResearchSection({ backtestForm }: { backtestForm: BacktestForm }) {
   const [inputs, setInputs] = useState<ResearchInputs>(DEFAULT_RESEARCH_INPUTS);
   const [objective, setObjective] = useState(DEFAULT_OBJECTIVE);
+  const [useStoredData, setUseStoredData] = useState(true);
   const [research, setResearch] = useState<ResearchReport | null>(null);
   const [researchError, setResearchError] = useState<string | null>(null);
   const [researchLoading, setResearchLoading] = useState(false);
@@ -47,7 +48,7 @@ export function ResearchSection({ backtestForm }: { backtestForm: BacktestForm }
     setResearchLoading(true);
     setResearchError(null);
     try {
-      setResearch((await postJson("/api/ai/research", researchPayload(inputs))) as ResearchReport);
+      setResearch((await postJson("/api/ai/research", { ...researchPayload(inputs), use_stored_data: useStoredData })) as ResearchReport);
     } catch (fetchError) {
       setResearchError(errorMessage(fetchError, "Research request failed"));
       setResearch(null);
@@ -76,10 +77,11 @@ export function ResearchSection({ backtestForm }: { backtestForm: BacktestForm }
       <div className="research-grid">
         <form className="panel research-form" onSubmit={runResearch}>
           <div className="research-form-heading"><p className="eyebrow">Analysis inputs</p><h3>Market context</h3></div>
-          <p className="research-disclaimer">Provide a snapshot and source text. Each one becomes a numbered source the brief must cite. The assistant does not fetch market data or place trades.</p>
+          <p className="research-disclaimer">The brief can use this platform's stored bars, indicators and news, plus anything you add below. Each becomes a numbered source the brief must cite. Nothing is fetched and no trades are placed.</p>
           <fieldset className="research-fieldset">
             <legend>Instrument</legend>
             <label>Symbol<input required value={inputs.symbol} onChange={field("symbol")} /></label>
+            <label className="research-checkbox"><input type="checkbox" checked={useStoredData} onChange={(event) => setUseStoredData(event.target.checked)} />Use stored bars, indicators and news</label>
             <div className="research-numbers">
               <label>Price (INR)<input type="number" min="0" step="any" value={inputs.price} onChange={field("price")} /></label>
               <label>Change (%)<input type="number" step="any" value={inputs.change} onChange={field("change")} /></label>
@@ -105,13 +107,14 @@ export function ResearchSection({ backtestForm }: { backtestForm: BacktestForm }
         <article className="panel research-result" aria-live="polite">
           <div className="panel-heading"><div><h3>{research ? `${research.symbol} research brief` : "Research brief"}</h3><p>{research ? `Confidence: ${research.confidence}` : "Generated from the inputs supplied"}</p></div>{research && <span className="count-badge">{engineLabel(research.generation)}</span>}</div>
           {research ? <>
+            {storedDataLine(research.data_used) && <p className="research-muted">{storedDataLine(research.data_used)}</p>}
             {fallbackReason(research.generation) && <p className="research-muted" role="status">{fallbackReason(research.generation)} Showing the rule-based brief.</p>}
             <p className="research-summary">{research.summary} <Citations ids={research.summary_citations} /></p>
             <h4>Highlights</h4><ClaimList claims={research.highlights} />
             <h4>Risks and uncertainty</h4><ClaimList claims={research.risks} />
-            <h4>Sources</h4>{research.sources.length ? <ol className="research-sources">{research.sources.map((source) => <li key={source.id} id={`research-source-${source.id}`}><strong>{source.id}</strong> <span className="research-muted">{sourceKindLabel(source.kind)}</span> {source.text}</li>)}</ol> : <p className="research-muted">No sources were supplied.</p>}
+            <h4>Sources</h4>{research.sources.length ? <ol className="research-sources">{research.sources.map((source) => <li key={source.id} id={`research-source-${source.id}`}><strong>{source.id}</strong> <span className="research-muted">{sourceKindLabel(source.kind)}{sourceDetail(source) ? ` (${sourceDetail(source)})` : ""}</span> {source.text}</li>)}</ol> : <p className="research-muted">No sources were supplied.</p>}
           </> : <EmptyState>Enter a symbol and optional context to create a research brief.</EmptyState>}
-          <p className="research-footnote">Written by Claude when the LLM is on, otherwise by local rules, from the sources above only. Check the cited sources yourself; this is not a trading instruction.</p>
+          <p className="research-footnote">Written by Claude when the LLM is on, otherwise by local rules, from the sources listed only. Check the cited sources yourself; this is not a trading instruction.</p>
         </article>
       </div>
       <article className="panel agent-result" aria-live="polite">
