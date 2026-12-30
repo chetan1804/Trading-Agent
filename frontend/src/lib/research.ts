@@ -61,6 +61,7 @@ export function fallbackReason(generation: ResearchGeneration) {
   if (generation.engine === "llm" || generation.llm_status === "disabled") return null;
   if (generation.llm_status === "skipped") return "No sources were supplied, so Claude was not asked.";
   if (generation.llm_status === "refused") return "Claude declined this request.";
+  if (generation.llm_status === "over_budget") return `Claude was not asked: ${generation.detail ?? "today's LLM budget is used"}.`;
   return `Claude's answer could not be used (${generation.detail ?? generation.llm_status}).`;
 }
 
@@ -86,4 +87,10 @@ export function storedDataLine(dataUsed: ResearchDataUsed | undefined) {
   }
   parts.push(dataUsed.news_status === "unavailable" ? "stored news unavailable" : `${dataUsed.stored_news ?? 0} stored headlines`);
   return parts.join(" · ");
+}
+
+/** The brief's confidence, plus its estimated LLM cost when Claude was called. */
+export function briefMeta(confidence: string, generation: ResearchGeneration) {
+  const cost = generation.cost_usd;
+  return cost ? `Confidence: ${confidence} · estimated cost $${cost.toFixed(4)}` : `Confidence: ${confidence}`;
 }

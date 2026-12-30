@@ -105,4 +105,21 @@ describe("ResearchSection", () => {
     expect(sentBody(fetchMock, "/api/ai/research")).toMatchObject({ use_stored_data: false });
     expect(screen.queryByText(/stored bars to/)).not.toBeInTheDocument();
   });
+
+  it("shows the estimated cost and explains when the daily budget is used", async () => {
+    await generate(report({
+      provider: "local",
+      generation: { engine: "rule_based", llm_status: "over_budget", model: "claude-opus-5-6", detail: "today's LLM budget of $5.00 is used ($5.0100 spent)", refusal_category: null, cost_usd: 0 },
+    }));
+
+    expect(screen.getByText("Confidence: medium")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Claude was not asked: today's LLM budget of $5.00 is used ($5.0100 spent). Showing the rule-based brief.",
+    );
+  });
+
+  it("shows what a Claude brief cost", async () => {
+    await generate(report({ generation: { ...report().generation, cost_usd: 0.0142 } }));
+    expect(screen.getByText("Confidence: medium · estimated cost $0.0142")).toBeInTheDocument();
+  });
 });

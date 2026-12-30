@@ -5,7 +5,7 @@ import { apiFetch, ensureOk, errorMessage } from "../api/client";
 import type { AgentReport, ResearchClaim, ResearchReport } from "../api/types";
 import { EmptyState } from "../components/common";
 import type { BacktestForm } from "../lib/backtest";
-import { DEFAULT_RESEARCH_INPUTS, engineLabel, fallbackReason, researchPayload, sourceDetail, sourceKindLabel, storedDataLine } from "../lib/research";
+import { briefMeta, DEFAULT_RESEARCH_INPUTS, engineLabel, fallbackReason, researchPayload, sourceDetail, sourceKindLabel, storedDataLine } from "../lib/research";
 import type { ResearchInputs } from "../lib/research";
 import { JobPanel } from "./JobPanel";
 
@@ -105,7 +105,7 @@ export function ResearchSection({ backtestForm }: { backtestForm: BacktestForm }
           </div>
         </form>
         <article className="panel research-result" aria-live="polite">
-          <div className="panel-heading"><div><h3>{research ? `${research.symbol} research brief` : "Research brief"}</h3><p>{research ? `Confidence: ${research.confidence}` : "Generated from the inputs supplied"}</p></div>{research && <span className="count-badge">{engineLabel(research.generation)}</span>}</div>
+          <div className="panel-heading"><div><h3>{research ? `${research.symbol} research brief` : "Research brief"}</h3><p>{research ? briefMeta(research.confidence, research.generation) : "Generated from the inputs supplied"}</p></div>{research && <span className="count-badge">{engineLabel(research.generation)}</span>}</div>
           {research ? <>
             {storedDataLine(research.data_used) && <p className="research-muted">{storedDataLine(research.data_used)}</p>}
             {fallbackReason(research.generation) && <p className="research-muted" role="status">{fallbackReason(research.generation)} Showing the rule-based brief.</p>}

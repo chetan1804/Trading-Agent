@@ -78,6 +78,7 @@ export type ResearchGeneration = {
   model: string | null;
   detail: string | null;
   refusal_category: string | null;
+  cost_usd?: number;
 };
 
 export type ResearchReport = {

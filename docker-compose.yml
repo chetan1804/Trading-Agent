@@ -54,6 +54,7 @@ services:
       # LLM research; off unless LLM_ENABLED=true and a key is set.
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_MODEL: ${LLM_MODEL:-claude-opus-5-6}
+      LLM_DAILY_BUDGET_USD: ${LLM_DAILY_BUDGET_USD:-5}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       postgres:
