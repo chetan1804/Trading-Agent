@@ -163,6 +163,10 @@ class AuditLogRecord(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
+    # What the request did beyond its status, such as an LLM call's model and tokens.
+    details: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    # Estimated LLM cost in US dollars, summed for the daily cap.
+    llm_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class RegisteredModel(Base):

@@ -381,10 +381,12 @@ async def research_brief(
     news: list[str],
     documents: list[str],
     stored: StoredContext | None = None,
+    blocked_reason: str | None = None,
 ) -> dict[str, Any]:
     """A cited research brief from Claude when it is on and answers well, else rule-based.
 
     ``stored`` is the symbol's stored bars and news; None leaves them out.
+    ``blocked_reason`` (such as the daily budget being used) means Claude is not called.
     """
     symbol = symbol.strip().upper()
     sources = build_sources(market_snapshot, news, documents, stored)
@@ -393,7 +395,17 @@ async def research_brief(
     def fallback() -> dict[str, Any]:
         return rule_based_brief(symbol, market_snapshot, sources, documents, stored)
 
-    if client is not None and not sources:
+    if client is not None and blocked_reason is not None:
+        brief, generation = (
+            fallback(),
+            Generation(
+                engine="rule_based",
+                llm_status="over_budget",
+                model=client.model,
+                detail=blocked_reason,
+            ),
+        )
+    elif client is not None and not sources:
         # Nothing to ground a brief in: don't pay for a call.
         brief, generation = (
             fallback(),

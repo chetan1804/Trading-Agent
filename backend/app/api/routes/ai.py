@@ -2,10 +2,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from trading.ai.rag import RAGResearchAssistant
 from trading.ai.sentiment import SentimentAnalyzer
 
 from app.api.symbols import SymbolParam
+from app.services.llm_budget import (
+    budget_block_reason,
+    budget_day_start,
+    record_llm_use,
+    spent_today,
+)
+from app.services.market_bars import current_time
 from app.services.research import research_brief
 from app.services.research_context import load_stored_context
 
@@ -52,7 +60,24 @@ async def ai_status(request: Request) -> dict[str, object]:
         "effort": settings.llm_effort if client is not None else None,
         "api_key_configured": settings.anthropic_api_key is not None,
         "fallback": "rule_based",
+        **await _budget_status(request),
         "note": "LLM output is research only; it never places, approves or changes orders.",
+    }
+
+
+async def _budget_status(request: Request) -> dict[str, object]:
+    budget = request.app.state.settings.llm_daily_budget_usd
+    now = current_time(request.app.state)
+    try:
+        spent: float | None = round(await spent_today(request.app.state, now), 6)
+    except (SQLAlchemyError, OSError):
+        spent = None
+    return {
+        "daily_budget_usd": budget,
+        "spent_today_usd": spent,
+        "remaining_today_usd": None if spent is None else round(max(budget - spent, 0.0), 6),
+        "budget_day_started_at": budget_day_start(now).isoformat(),
+        "costs_are_estimates": True,
     }
 
 
@@ -61,14 +86,23 @@ async def ai_research(body: AIResearchRequest, request: Request) -> dict[str, ob
     """A research brief citing numbered sources: Claude when on, otherwise rule-based."""
     symbol = body.symbol.strip().upper()
     stored = await load_stored_context(request.app.state, symbol) if body.use_stored_data else None
-    return await research_brief(
-        getattr(request.app.state, "llm_client", None),
+    client = getattr(request.app.state, "llm_client", None)
+    blocked = None
+    if client is not None:
+        blocked = await budget_block_reason(
+            request.app.state, request.app.state.settings, current_time(request.app.state)
+        )
+    report = await research_brief(
+        client,
         symbol=body.symbol,
         market_snapshot=body.market_snapshot,
         news=body.news,
         documents=body.documents,
         stored=stored,
+        blocked_reason=blocked,
     )
+    record_llm_use(request, "research", report["generation"])
+    return report
 
 
 @router.post("/ai/sentiment")

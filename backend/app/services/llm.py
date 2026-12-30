@@ -21,6 +21,7 @@ from typing import Any, Literal, Protocol
 import anthropic
 
 from app.config import Settings
+from app.services.llm_pricing import estimate_cost_usd
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +236,8 @@ class Generation:
 
     engine: Literal["llm", "rule_based"]
     # "skipped": the LLM is on but the caller chose not to call it (nothing to ask).
-    llm_status: LLMStatus | Literal["disabled", "skipped"]
+    # "over_budget": the LLM is on but today's spending cap is reached.
+    llm_status: LLMStatus | Literal["disabled", "skipped", "over_budget"]
     model: str | None = None
     detail: str | None = None
     refusal_category: str | None = None
@@ -243,6 +245,7 @@ class Generation:
     usage: LLMUsage = field(default_factory=LLMUsage)
 
     def as_dict(self) -> dict[str, object]:
+        cost, known = estimate_cost_usd(self.model, self.usage)
         return {
             "engine": self.engine,
             "llm_status": self.llm_status,
@@ -251,6 +254,9 @@ class Generation:
             "refusal_category": self.refusal_category,
             "request_id": self.request_id,
             "usage": self.usage.as_dict(),
+            "cost_usd": cost,
+            # False when the model is not in the price table and was priced high.
+            "price_known": known if self.model else None,
         }
 
 

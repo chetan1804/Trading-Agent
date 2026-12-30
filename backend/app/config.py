@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     llm_max_tokens: int = Field(default=16_000, ge=256, le=64_000)
     llm_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
+    # Estimated US dollars of LLM calls allowed per day (from midnight India time).
+    # At or over it, research uses the rule-based path; 0 blocks every call.
+    llm_daily_budget_usd: float = Field(default=5.0, ge=0, le=10_000)
     anthropic_api_key: SecretStr | None = None
 
     @field_validator("anthropic_api_key", mode="before")

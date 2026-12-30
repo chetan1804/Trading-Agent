@@ -305,6 +305,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "path": getattr(route, "path", request.url.path),
             "status_code": response.status_code,
             "created_at": datetime.now(UTC),
+            # Set by routes that call the LLM: what was used and its estimated cost.
+            "details": getattr(request.state, "audit_details", None),
+            "llm_cost_usd": getattr(request.state, "audit_llm_cost_usd", None),
         }
         if app_settings.app_env == "test":
             application.state.audit_events.append(

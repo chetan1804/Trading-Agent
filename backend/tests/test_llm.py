@@ -227,6 +227,9 @@ async def test_the_fallback_runs_when_the_llm_is_off_fails_or_answers_badly() ->
             "cache_read_input_tokens": 0,
             "cache_creation_input_tokens": 0,
         },
+        # Model "m" is not in the price table, so it is priced at the highest rates.
+        "cost_usd": 0.000112,
+        "price_known": False,
     }
 
     rejected = ScriptedLLMClient([LLMResult(status="ok", model="m", data={"other": 1})])

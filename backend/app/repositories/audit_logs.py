@@ -1,4 +1,6 @@
-from sqlalchemy import select
+from datetime import datetime
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AuditLogRecord
@@ -25,6 +27,17 @@ class AuditLogRepository:
                 "path": row.path,
                 "status_code": row.status_code,
                 "created_at": row.created_at.isoformat(),
+                "details": row.details,
+                "llm_cost_usd": row.llm_cost_usd,
             }
             for row in result.scalars()
         ]
+
+    async def llm_spend_since(self, start: datetime) -> float:
+        """Estimated LLM cost recorded since ``start``, in US dollars."""
+        result = await self.session.execute(
+            select(func.coalesce(func.sum(AuditLogRecord.llm_cost_usd), 0.0)).where(
+                AuditLogRecord.created_at >= start
+            )
+        )
+        return float(result.scalar_one())
