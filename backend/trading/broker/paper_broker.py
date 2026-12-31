@@ -106,6 +106,14 @@ class PaperBroker:
         """Cash needed per share bought at `price`, including slippage and fees."""
         return price * (1 + self.slippage_bps / 10_000) * (1 + self.fee_rate)
 
+    def expected_unit_cost(self, price: float) -> float:
+        """Cash needed per share bought at `price`, including slippage and fees.
+
+        Size a buy on this, not the bare price: submit_order re-checks risk on it
+        and rejects an order larger than that check allows.
+        """
+        return self._expected_unit_cost(price)
+
     def _reservation_price(self, order: Order) -> float:
         if order.order_type == "LIMIT" and order.limit_price is not None:
             return order.limit_price

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.api.strategy_parameters import resolve_parameters, strategy_spec
 from app.api.symbols import SymbolParam
 from app.services.market_bars import current_time
+from app.services.strategy_runs import run_schedules
 from app.services.strategy_schedules import (
     DuplicateScheduleError,
     add_schedule,
@@ -36,6 +37,11 @@ class ScheduleCreate(BaseModel):
     parameters: dict[str, object] = Field(default_factory=dict, max_length=20)
     stop_loss_fraction: float = Field(default=0.02, gt=0, lt=1)
     enabled: bool = True
+
+
+class ScheduleRunRequest(BaseModel):
+    # Only these symbols' schedules; omit to run every enabled schedule.
+    symbols: list[SymbolParam] | None = Field(default=None, max_length=MAX_SCHEDULES)
 
 
 class ScheduleUpdate(BaseModel):
@@ -101,6 +107,18 @@ async def create_strategy_schedule(body: ScheduleCreate, request: Request) -> di
             detail=f"{schedule['symbol']} already has a {spec.id} schedule; change that one",
         ) from None
     return _with_notes(request, schedule)
+
+
+@router.post("/strategy-schedules/run")
+async def run_strategy_schedules(
+    request: Request, body: ScheduleRunRequest | None = None
+) -> dict[str, object]:
+    """Run the enabled schedules now, as the daily refresh does. Nothing runs while
+    trading is disabled; a bar already decided stages nothing new."""
+    symbols = None
+    if body is not None and body.symbols is not None:
+        symbols = [symbol.strip().upper() for symbol in body.symbols]
+    return await run_schedules(request.app.state, symbols=symbols, trigger="manual")
 
 
 @router.patch("/strategy-schedules/{schedule_id}")

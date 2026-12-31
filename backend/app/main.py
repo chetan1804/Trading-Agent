@@ -52,6 +52,7 @@ from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.paper_portfolio import PaperPortfolioRepository
 from app.services.llm import build_llm_client
 from app.services.market_data_refresh import VERSIONS_KEY, reload_changed_symbols
+from app.services.strategy_runs import run_schedules
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,34 @@ async def _poll_market_data_versions(application: FastAPI) -> None:
             continue
         if changed:
             logger.info("reloaded market data for %s", ", ".join(changed))
+            await _run_schedules_after_refresh(application, changed)
+
+
+async def _run_schedules_after_refresh(application: FastAPI, symbols: list[str]) -> None:
+    """Run the enabled strategy schedules for symbols whose bars were just refreshed."""
+    try:
+        result = await run_schedules(application.state, symbols=symbols, trigger="refresh")
+    except Exception:
+        # A failed run must not stop the poller; the next refresh tries again.
+        logger.exception("scheduled strategy runs failed")
+        return
+    if result["status"] == "skipped":
+        logger.info("scheduled strategy runs skipped: %s", result["reason"])
+        return
+    for run in result["runs"]:
+        if run["status"] == "ran":
+            logger.info(
+                "scheduled %s on %s: %s, %s%s",
+                run["strategy_id"],
+                run["symbol"],
+                run["action"],
+                "order " + str(run["order_id"]) if run["order_id"] else run["risk_reason"],
+                "" if run["new_decision"] else " (bar already decided)",
+            )
+        else:
+            logger.warning(
+                "scheduled %s on %s failed: %s", run["strategy_id"], run["symbol"], run["error"]
+            )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
