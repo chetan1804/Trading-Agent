@@ -151,6 +151,24 @@ class StrategyDecisionRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class StrategyScheduleRecord(Base):
+    """A strategy, with its parameters, that runs on one symbol after each daily refresh."""
+
+    __tablename__ = "strategy_schedules"
+    __table_args__ = (
+        UniqueConstraint("symbol", "strategy_id", name="uq_strategy_schedules_symbol_strategy"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    strategy_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    parameters: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    stop_loss_fraction: Mapped[float] = mapped_column(Float, nullable=False)
+    enabled: Mapped[bool] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class AuditLogRecord(Base):
     __tablename__ = "audit_logs"
 

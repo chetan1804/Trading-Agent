@@ -39,6 +39,7 @@ from app.api.routes.paper_trading import router as paper_trading_router
 from app.api.routes.performance import router as performance_router
 from app.api.routes.portfolio import router as portfolio_router
 from app.api.routes.risk import router as risk_router
+from app.api.routes.schedules import router as schedules_router
 from app.api.routes.strategies import router as strategies_router
 from app.config import Settings, get_settings
 from app.core.logging import configure_logging
@@ -330,6 +331,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         market_data_router,
         features_router,
         strategies_router,
+        schedules_router,
         backtests_router,
         risk_router,
         paper_trading_router,

@@ -76,6 +76,10 @@ Omit `X-API-Key` only when API authentication is disabled. Synthetic fallback da
 | `GET` | `/api/strategies/generate` | Generate signals from stored bars. Query: `symbol`, `limit` (1–200, default 20), `synthetic`, `strategy_id` (a `signals` strategy; default `moving_average`), `parameters` (JSON object, see below). | Key when enabled |
 | `POST` | `/api/strategies/run` | Evaluate the latest stored bar (never synthetic), risk-check a signal, and record a decision or stage an unfilled paper order. | Key when enabled |
 | `GET` | `/api/strategies/decisions` | Recent strategy decisions. Query: `limit` (1–200, default 50). | Key when enabled |
+| `GET` | `/api/strategy-schedules` | Saved strategy schedules (symbol, strategy, full parameters, stop-loss fraction, enabled), each with `in_watchlist` and a note when the daily refresh does not cover its symbol; also `trading_enabled`. | Key when enabled |
+| `POST` | `/api/strategy-schedules` | Add a schedule: `{"symbol", "strategy_id", "parameters", "stop_loss_fraction" (default 0.02), "enabled" (default true)}`. The strategy must support signals and its parameters are checked like a run's. One schedule per symbol and strategy (409 on a repeat), at most 50. Saving places no orders. | Key when enabled |
+| `PATCH` | `/api/strategy-schedules/{id}` | Change `parameters`, `stop_loss_fraction` or `enabled`; invalid parameters leave the schedule unchanged (422). | Key when enabled |
+| `DELETE` | `/api/strategy-schedules/{id}` | Remove a schedule (204; 404 when unknown). | Key when enabled |
 | `GET` | `/api/backtests/run` | Single-window backtest of a registered strategy (moving average, RSI mean reversion, momentum, Buy & Hold or a registered model) and comparison on stored bars (`synthetic=true` for sample bars). | Key when enabled |
 | `GET` | `/api/backtests/walk-forward` | Chronological fold evaluation on stored bars (`synthetic=true` for sample bars); supports moving-average, RSI mean reversion, momentum and ML probability strategies. | Key when enabled |
 | `POST` | `/api/risk/evaluate` | Evaluate a supplied proposal and account state against configured risk limits. | Key when enabled |
