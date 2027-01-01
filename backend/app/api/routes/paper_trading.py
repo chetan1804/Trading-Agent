@@ -15,6 +15,8 @@ from app.repositories.paper_equity import PaperEquityRepository
 from app.repositories.paper_executions import PaperExecutionRepository
 from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.paper_portfolio import PaperPortfolioRepository
+from app.services.paper_fills import fill_from_stored_bars
+from app.services.paper_storage import save_market_update
 
 router = APIRouter(prefix="/api", tags=["paper-trading"])
 
@@ -73,33 +75,9 @@ async def _save_market_update(
     symbol: str,
     timestamp: datetime,
 ) -> None:
-    session_factory = getattr(request.app.state, "database_session_factory", None)
-    if session_factory is None:
+    if getattr(request.app.state, "database_session_factory", None) is None:
         raise HTTPException(status_code=503, detail="paper trading storage is unavailable")
-    async with session_factory() as session:
-        repository = PaperOrderRepository(session)
-        for order in orders:
-            await repository.save(order, commit=False)
-        execution_repository = PaperExecutionRepository(session)
-        for execution in executions:
-            await execution_repository.save(execution, commit=False)
-        equity_repository = PaperEquityRepository(session)
-        await equity_repository.record(
-            f"market:{symbol.strip().upper()}:{timestamp.isoformat()}",
-            broker,
-            captured_at=timestamp,
-            commit=False,
-        )
-        await PaperPortfolioRepository(session).save(broker.snapshot_state(), commit=False)
-        await session.commit()
-    history = getattr(request.app.state, "paper_equity_history", [])
-    history = equity_repository.cache_daily_snapshot(
-        history,
-        f"market:{symbol.strip().upper()}:{timestamp.isoformat()}",
-        broker,
-        captured_at=timestamp,
-    )
-    request.app.state.paper_equity_history = history
+    await save_market_update(request.app.state, orders, executions, broker, symbol, timestamp)
 
 
 class PaperTradeRequest(BaseModel):
@@ -381,6 +359,26 @@ async def _process_paper_market_update(
         "executions": [_serialize_execution(execution) for execution in executions],
         "portfolio": portfolio,
     }
+
+
+class FillFromBarsRequest(BaseModel):
+    # Defaults to every symbol with stored bars.
+    symbols: list[SymbolParam] | None = Field(default=None, max_length=50)
+
+
+@router.post("/paper-trading/fill-from-bars")
+async def fill_from_bars(
+    request: Request,
+    payload: FillFromBarsRequest | None = None,
+    _auth: None = Depends(require_api_key),
+) -> dict[str, object]:
+    """Fill staged orders and check stops against stored bars the broker has not seen."""
+    symbols = None if payload is None or payload.symbols is None else payload.symbols
+    return await fill_from_stored_bars(
+        request.app.state,
+        symbols=None if symbols is None else [symbol.strip().upper() for symbol in symbols],
+        trigger="manual",
+    )
 
 
 @router.get("/paper-trading/orders")

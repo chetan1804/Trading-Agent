@@ -596,11 +596,15 @@ class PaperBroker:
         close: float,
         timestamp: datetime | None = None,
     ) -> MarketBarMatch:
-        """Match active STOP/LIMIT paper orders against one OHLC bar.
+        """Match active paper orders against one OHLC bar.
 
-        Orders are evaluated independently from trade generation. A stop gap
-        fills at the worse open; a limit gap receives the better open. If no
-        order triggers, the bar close still updates portfolio marks.
+        Submitted MARKET orders placed before the bar's session opened fill at
+        its open, as in the backtest; orders placed later wait for the next bar,
+        so a decision made on a close never fills on that same bar. STOP and
+        LIMIT orders are checked next, including protective stops that those
+        fills just created: a stop gap fills at the worse open; a limit gap
+        receives the better open. If no order triggers, the bar close still
+        updates portfolio marks.
         """
         prices = (open_price, high, low, close)
         if any(not math.isfinite(value) or value <= 0 for value in prices):
@@ -625,13 +629,39 @@ class PaperBroker:
             raise ValueError("market bar timestamp must be later than the previous update")
         triggered: list[Order] = []
         cancelled: list[Order] = []
+        triggered_groups: set[str] = set()
+        market_orders = sorted(
+            (
+                order
+                for order in self.orders.values()
+                if order.symbol == normalized_symbol
+                and order.order_type == "MARKET"
+                and order.status in {OrderStatus.OPEN, OrderStatus.PARTIALLY_FILLED}
+                and order.created_at < event_time
+            ),
+            key=lambda order: (order.created_at, order.id),
+        )
+        for order in market_orders:
+            if not order.is_active:
+                continue
+            if order.oco_group is not None and order.oco_group in triggered_groups:
+                order.cancel()
+                cancelled.append(order)
+                continue
+            self._fill_at_bar(order, open_price, event_time, triggered, cancelled)
+            if order.status is OrderStatus.FILLED and order.oco_group is not None:
+                triggered_groups.add(order.oco_group)
+
         active_orders = sorted(
             self.orders.values(),
             key=lambda order: (order.order_type != "STOP", order.created_at, order.id),
         )
-        triggered_groups: set[str] = set()
         for order in active_orders:
-            if order.symbol != normalized_symbol or not order.is_active:
+            if (
+                order.symbol != normalized_symbol
+                or not order.is_active
+                or order.order_type == "MARKET"
+            ):
                 continue
             if order.oco_group is not None and order.oco_group in triggered_groups:
                 order.cancel()
@@ -681,6 +711,33 @@ class PaperBroker:
         self.last_market_timestamp_by_symbol[normalized_symbol] = event_time
         self.peak_equity = max(self.peak_equity, self.equity)
         return MarketBarMatch(triggered, cancelled)
+
+    def _fill_at_bar(
+        self,
+        order: Order,
+        price: float,
+        event_time: datetime,
+        triggered: list[Order],
+        cancelled: list[Order],
+    ) -> None:
+        """Fill a market order at a bar's open, or cancel it if it can no longer fill."""
+        changed_before = set(self._related_order_changes)
+        try:
+            self.fill_order(order.id, price=price, timestamp=event_time)
+        except FillBlockedByRisk:
+            cancelled.append(order)
+            return
+        except ValueError as error:
+            # Not enough cash at the open, or nothing left to sell.
+            order.cancel(reason=f"could not fill at the open: {error}")
+            cancelled.append(order)
+            return
+        triggered.append(order)
+        cancelled.extend(
+            changed
+            for changed_id, changed in self._related_order_changes.items()
+            if changed_id not in changed_before and changed.is_cancelled
+        )
 
     def cancel_order(self, order_id: str) -> Order:
         order = self.orders.get(order_id)

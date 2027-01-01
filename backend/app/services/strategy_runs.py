@@ -210,7 +210,7 @@ async def _stage_decision(
             "stop_loss_price": order.stop_loss_price,
         },
         "execution_note": (
-            "Order is staged unfilled; paper fills remain a separate explicit action."
+            "Order is staged unfilled; it fills at the open of the next synced session."
         ),
         "portfolio": PortfolioManager.from_broker(broker).snapshot(),
     }

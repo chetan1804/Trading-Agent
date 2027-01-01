@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +35,10 @@ class StrategyDecisionRepository:
                 "created_at",
             )
         }
+        # Decisions carry their times as ISO strings, as the API returns them.
+        for key in ("signal_timestamp", "created_at"):
+            if not isinstance(fields[key], datetime):
+                fields[key] = datetime.fromisoformat(str(fields[key]))
         statement = insert(StrategyDecisionRecord).values(**fields)
         statement = statement.on_conflict_do_nothing(index_elements=[StrategyDecisionRecord.id])
         await self.session.execute(statement)

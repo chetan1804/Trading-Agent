@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pandas as pd
 import pytest
@@ -50,6 +52,30 @@ def client():
     test_client = make_client()
     yield test_client
     test_client.__exit__(None, None, None)
+
+
+class AllowingRedis:
+    """Redis stand-in for db tests: every request passes the rate limit."""
+
+    async def eval(self, script: str, key_count: int, *args: object) -> tuple[int, int]:
+        return 1, 60
+
+    async def hset(self, *args: object, **kwargs: object) -> int:
+        return 0
+
+    async def hgetall(self, key: str) -> dict[str, str]:
+        return {}
+
+    async def aclose(self) -> None:
+        return None
+
+
+@contextmanager
+def postgres_client() -> Iterator[TestClient]:
+    """An API that reads and writes PostgreSQL, as outside test mode, with trading on."""
+    with TestClient(create_app(Settings(app_env="development", enable_trading=True))) as client:
+        client.app.state.redis_client = AllowingRedis()
+        yield client
 
 
 def schedule(client: TestClient, symbol: str = "TCS.NS", **fields: object) -> dict:
@@ -239,7 +265,7 @@ def test_running_schedules_needs_the_api_key_when_auth_is_on() -> None:
 
 @pytest.mark.db
 def test_scheduled_orders_and_decisions_are_saved_in_postgres() -> None:
-    with TestClient(create_app(Settings(enable_trading=True))) as client:
+    with postgres_client() as client:
         ingest = client.post(
             "/api/market-data/ingest",
             json={
@@ -250,6 +276,8 @@ def test_scheduled_orders_and_decisions_are_saved_in_postgres() -> None:
         assert ingest.status_code == 200, ingest.text
         schedule(client)
         [run] = client.post(RUN).json()["runs"]
+    # A restarted API reads them back from PostgreSQL.
+    with postgres_client() as client:
         saved_orders = orders(client)
         decisions = client.get("/api/strategies/decisions").json()["decisions"]
 

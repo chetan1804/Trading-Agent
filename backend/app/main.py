@@ -52,6 +52,7 @@ from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.paper_portfolio import PaperPortfolioRepository
 from app.services.llm import build_llm_client
 from app.services.market_data_refresh import VERSIONS_KEY, reload_changed_symbols
+from app.services.paper_fills import fill_from_stored_bars
 from app.services.strategy_runs import run_schedules
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,36 @@ async def _poll_market_data_versions(application: FastAPI) -> None:
             continue
         if changed:
             logger.info("reloaded market data for %s", ", ".join(changed))
+            # Fill what earlier closes staged before deciding on the new close, so a
+            # new decision can never fill on the bar that produced it.
+            await _fill_orders_after_refresh(application, changed)
             await _run_schedules_after_refresh(application, changed)
+
+
+async def _fill_orders_after_refresh(application: FastAPI, symbols: list[str]) -> None:
+    """Fill staged paper orders and check stops against the bars just refreshed."""
+    try:
+        result = await fill_from_stored_bars(application.state, symbols=symbols, trigger="refresh")
+    except Exception:
+        # A failure must not stop the poller; unsaved bars are retried next time.
+        logger.exception("automatic paper fills failed")
+        return
+    if result["status"] == "skipped":
+        logger.info("automatic paper fills skipped: %s", result["reason"])
+        return
+    for item in result["symbols"]:
+        if item["error"]:
+            logger.warning("automatic fills for %s stopped: %s", item["symbol"], item["error"])
+        for bar in item["bars"]:
+            for fill in bar["fills"]:
+                logger.info(
+                    "filled %s %s %s at %.2f (%s)",
+                    fill["side"],
+                    fill["quantity"],
+                    item["symbol"],
+                    fill["price"],
+                    fill["reason"],
+                )
 
 
 async def _run_schedules_after_refresh(application: FastAPI, symbols: list[str]) -> None:
