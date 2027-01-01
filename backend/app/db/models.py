@@ -78,6 +78,7 @@ class PaperOrderRecord(Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
     parent_order_id: Mapped[str | None] = mapped_column(String(64))
+    take_profit_price: Mapped[float | None] = mapped_column(Float)
 
 
 class PaperExecutionRecord(Base):
@@ -164,6 +165,7 @@ class StrategyScheduleRecord(Base):
     strategy_id: Mapped[str] = mapped_column(String(64), nullable=False)
     parameters: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
     stop_loss_fraction: Mapped[float] = mapped_column(Float, nullable=False)
+    take_profit_fraction: Mapped[float | None] = mapped_column(Float)
     enabled: Mapped[bool] = mapped_column(nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -163,6 +163,7 @@ class PaperBroker:
         reduce_only: bool = False,
         idempotency_key: str | None = None,
         oco_group: str | None = None,
+        take_profit_price: float | None = None,
     ) -> Order:
         if oco_group is not None:
             oco_group = oco_group.strip()
@@ -178,6 +179,7 @@ class PaperBroker:
                     and existing.limit_price == limit_price
                     and existing.stop_price == stop_price
                     and existing.stop_loss_price == stop_loss_price
+                    and existing.take_profit_price == take_profit_price
                     and existing.oco_group == oco_group
                     and existing.reduce_only == reduce_only
                 )
@@ -192,6 +194,7 @@ class PaperBroker:
             limit_price=limit_price,
             stop_price=stop_price,
             stop_loss_price=stop_loss_price,
+            take_profit_price=take_profit_price,
             idempotency_key=idempotency_key,
             oco_group=oco_group,
             reduce_only=reduce_only,
@@ -482,7 +485,9 @@ class PaperBroker:
                 self.positions[order.symbol] = next_position
                 self.position_cost_basis[order.symbol] = avg_cost * next_position
 
-        if order.side == "BUY" and order.stop_loss_price is not None:
+        if order.side == "BUY" and (
+            order.stop_loss_price is not None or order.take_profit_price is not None
+        ):
             self._protect_buy_fill(order, fill_quantity, executed_at)
         elif order.side == "SELL":
             self._limit_sells_to_position(order.symbol, filled_order_id=order.id)
@@ -542,31 +547,46 @@ class PaperBroker:
         return changes
 
     def _protect_buy_fill(self, order: Order, fill_quantity: float, timestamp: datetime) -> None:
-        """Keep a reduce-only STOP sell at the buy's stop-loss for its filled quantity."""
-        stop = next(
-            (
-                existing
-                for existing in self.orders.values()
-                if existing.parent_order_id == order.id and existing.is_active
-            ),
-            None,
+        """Keep the buy's exits sized to its filled quantity.
+
+        A reduce-only STOP sell at the stop-loss and, when the buy has a take-profit,
+        a reduce-only LIMIT sell there. With both, they share an OCO group, so the
+        one that fills cancels the other.
+        """
+        exits = {
+            existing.order_type: existing
+            for existing in self.orders.values()
+            if existing.parent_order_id == order.id and existing.is_active
+        }
+        oco_group = (
+            f"exits-{order.id}"
+            if order.stop_loss_price is not None and order.take_profit_price is not None
+            else None
         )
-        if stop is None:
-            stop = Order(
-                symbol=order.symbol,
-                side="SELL",
-                quantity=fill_quantity,
-                created_at=timestamp,
-                order_type="STOP",
-                stop_price=order.stop_loss_price,
-                reduce_only=True,
-                parent_order_id=order.id,
-            )
-            self.orders[stop.id] = stop
-            stop.submit()
-        else:
-            stop.quantity += fill_quantity
-        self._related_order_changes[stop.id] = stop
+        wanted = []
+        if order.stop_loss_price is not None:
+            wanted.append(("STOP", {"stop_price": order.stop_loss_price}))
+        if order.take_profit_price is not None:
+            wanted.append(("LIMIT", {"limit_price": order.take_profit_price}))
+        for order_type, price in wanted:
+            exit_order = exits.get(order_type)
+            if exit_order is None:
+                exit_order = Order(
+                    symbol=order.symbol,
+                    side="SELL",
+                    quantity=fill_quantity,
+                    created_at=timestamp,
+                    order_type=order_type,  # type: ignore[arg-type]
+                    reduce_only=True,
+                    parent_order_id=order.id,
+                    oco_group=oco_group,
+                    **price,
+                )
+                self.orders[exit_order.id] = exit_order
+                exit_order.submit()
+            else:
+                exit_order.quantity += fill_quantity
+            self._related_order_changes[exit_order.id] = exit_order
 
     def _limit_sells_to_position(self, symbol: str, *, filled_order_id: str) -> None:
         """Shrink or cancel other sells for `symbol` that now exceed the held position."""

@@ -34,6 +34,7 @@ class PaperOrderRepository:
             "stop_loss_price": order.stop_loss_price,
             "reduce_only": order.reduce_only,
             "parent_order_id": order.parent_order_id,
+            "take_profit_price": order.take_profit_price,
         }
         statement = insert(PaperOrderRecord).values(**values)
         statement = statement.on_conflict_do_update(
@@ -73,6 +74,7 @@ class PaperOrderRepository:
                     stop_loss_price=record.stop_loss_price,
                     reduce_only=record.reduce_only,
                     parent_order_id=record.parent_order_id,
+                    take_profit_price=record.take_profit_price,
                 )
             )
         return orders

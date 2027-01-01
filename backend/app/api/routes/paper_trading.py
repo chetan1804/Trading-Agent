@@ -133,6 +133,7 @@ def _serialize_order(order: Order) -> dict[str, object]:
         "limit_price": order.limit_price,
         "stop_price": order.stop_price,
         "stop_loss_price": order.stop_loss_price,
+        "take_profit_price": order.take_profit_price,
         "oco_group": order.oco_group,
         "reduce_only": order.reduce_only,
         "parent_order_id": order.parent_order_id,

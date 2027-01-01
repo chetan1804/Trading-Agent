@@ -96,6 +96,7 @@ async def run_strategy_on_latest_bar(
     spec: StrategySpec,
     parameters: Mapping[str, Any],
     stop_loss_fraction: float,
+    take_profit_fraction: float | None = None,
 ) -> dict[str, object]:
     """Evaluate the latest close, pass an actionable signal through risk, stage a paper order."""
     strategy = spec.build(parameters)
@@ -116,7 +117,14 @@ async def run_strategy_on_latest_bar(
     # saved, so two runs for the same signal cannot both stage an order.
     async with state_broker_transaction(state) as transaction:
         return await _stage_decision(
-            state, symbol, signal, entry_price, decision_id, stop_loss_fraction, transaction
+            state,
+            symbol,
+            signal,
+            entry_price,
+            decision_id,
+            stop_loss_fraction,
+            take_profit_fraction,
+            transaction,
         )
 
 
@@ -127,6 +135,7 @@ async def _stage_decision(
     entry_price: float,
     decision_id: str,
     stop_loss_fraction: float,
+    take_profit_fraction: float | None,
     transaction: PaperBrokerTransaction,
 ) -> dict[str, object]:
     existing = await _get_decision(state, decision_id)
@@ -144,6 +153,11 @@ async def _stage_decision(
 
     if signal.action in {"BUY", "SELL"}:
         stop_loss_price = entry_price * (1 - stop_loss_fraction) if signal.action == "BUY" else None
+        take_profit_price = (
+            entry_price * (1 + take_profit_fraction)
+            if signal.action == "BUY" and take_profit_fraction is not None
+            else None
+        )
         proposal = TradeProposal(
             symbol=symbol,
             side=signal.action,
@@ -166,6 +180,7 @@ async def _stage_decision(
                 quantity=quantity,
                 order_type="MARKET",
                 stop_loss_price=stop_loss_price,
+                take_profit_price=take_profit_price,
                 reduce_only=signal.action == "SELL",
             )
             broker.submit_order(
@@ -208,6 +223,7 @@ async def _stage_decision(
             "side": order.side,
             "quantity": order.quantity,
             "stop_loss_price": order.stop_loss_price,
+            "take_profit_price": order.take_profit_price,
         },
         "execution_note": (
             "Order is staged unfilled; it fills at the open of the next synced session."
@@ -258,6 +274,7 @@ async def run_schedules(
                 spec=spec,
                 parameters=parameters,
                 stop_loss_fraction=float(schedule["stop_loss_fraction"]),
+                take_profit_fraction=schedule.get("take_profit_fraction"),
             )
         except StrategyRunError as error:
             runs.append({**base, "status": "error", "error": str(error)})

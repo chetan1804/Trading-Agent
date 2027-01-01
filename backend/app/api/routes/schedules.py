@@ -36,6 +36,8 @@ class ScheduleCreate(BaseModel):
     strategy_id: str = Field(..., min_length=1, max_length=64)
     parameters: dict[str, object] = Field(default_factory=dict, max_length=20)
     stop_loss_fraction: float = Field(default=0.02, gt=0, lt=1)
+    # Sell at this fraction above the entry close; omit for no take-profit.
+    take_profit_fraction: float | None = Field(default=None, gt=0, le=1)
     enabled: bool = True
 
 
@@ -47,6 +49,8 @@ class ScheduleRunRequest(BaseModel):
 class ScheduleUpdate(BaseModel):
     parameters: dict[str, object] | None = Field(default=None, max_length=20)
     stop_loss_fraction: float | None = Field(default=None, gt=0, lt=1)
+    # Send null to remove the take-profit.
+    take_profit_fraction: float | None = Field(default=None, gt=0, le=1)
     enabled: bool | None = None
 
 
@@ -95,6 +99,7 @@ async def create_strategy_schedule(body: ScheduleCreate, request: Request) -> di
         "strategy_id": spec.id,
         "parameters": dict(parameters),
         "stop_loss_fraction": body.stop_loss_fraction,
+        "take_profit_fraction": body.take_profit_fraction,
         "enabled": body.enabled,
         "created_at": now,
         "updated_at": now,
@@ -132,6 +137,8 @@ async def update_strategy_schedule(
         changes["parameters"] = dict(resolve_parameters(spec, body.parameters))
     if body.stop_loss_fraction is not None:
         changes["stop_loss_fraction"] = body.stop_loss_fraction
+    if "take_profit_fraction" in body.model_fields_set:
+        changes["take_profit_fraction"] = body.take_profit_fraction
     if body.enabled is not None:
         changes["enabled"] = body.enabled
     if changes:

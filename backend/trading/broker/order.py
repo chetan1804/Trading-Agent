@@ -62,6 +62,9 @@ class Order:
     stop_loss_price: float | None = None
     # Set on the protective stop the broker creates when this buy order fills.
     parent_order_id: str | None = None
+    # Planned profit exit for a buy: its fill places a LIMIT sell here, one-cancels-other
+    # with the protective stop.
+    take_profit_price: float | None = None
 
     def __post_init__(self) -> None:
         if not self.symbol or not self.symbol.strip():
@@ -87,6 +90,16 @@ class Order:
             planned_entry = self.stop_price if self.order_type == "STOP" else self.limit_price
             if planned_entry is not None and self.stop_loss_price >= planned_entry:
                 raise ValueError("stop-loss price must be below the entry price")
+        if self.take_profit_price is not None:
+            if self.side != "BUY":
+                raise ValueError("take_profit_price applies to buy orders only")
+            if self.take_profit_price <= 0:
+                raise ValueError("take-profit price must be positive")
+            planned_entry = self.stop_price if self.order_type == "STOP" else self.limit_price
+            if planned_entry is not None and self.take_profit_price <= planned_entry:
+                raise ValueError("take-profit price must be above the entry price")
+            if self.stop_loss_price is not None and self.take_profit_price <= self.stop_loss_price:
+                raise ValueError("take-profit price must be above the stop-loss price")
         if self.order_type == "LIMIT" and self.limit_price is None:
             raise ValueError("limit orders require a limit price")
         if self.order_type == "STOP" and self.stop_price is None:

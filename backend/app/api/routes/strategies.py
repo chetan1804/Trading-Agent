@@ -32,6 +32,8 @@ class StrategyRunRequest(BaseModel):
         description="Strategy parameters; omitted ones use their defaults.",
     )
     stop_loss_fraction: float = Field(default=0.02, gt=0, lt=1)
+    # Sell at this fraction above the entry close; omit for no take-profit.
+    take_profit_fraction: float | None = Field(default=None, gt=0, le=1)
 
 
 @router.get("/strategies")
@@ -100,6 +102,7 @@ async def run_strategy(
             spec=spec,
             parameters=strategy_parameters,
             stop_loss_fraction=payload.stop_loss_fraction,
+            take_profit_fraction=payload.take_profit_fraction,
         )
     except StrategyRunError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

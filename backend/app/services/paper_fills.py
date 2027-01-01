@@ -78,6 +78,8 @@ def _fill_reason(order: Order) -> str:
         return "next_open"
     if order.order_type == "STOP":
         return "stop_loss" if order.is_sell and order.reduce_only else "stop"
+    if order.is_sell and order.reduce_only and order.parent_order_id is not None:
+        return "take_profit"
     return "limit"
 
 
