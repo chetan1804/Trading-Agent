@@ -2,6 +2,7 @@ const NAV_LINKS = [
   { id: "overview", icon: "◫", label: "Overview" },
   { id: "portfolio", icon: "▤", label: "Portfolio" },
   { id: "execution", icon: "⇄", label: "Execution" },
+  { id: "automation", icon: "↻", label: "Automation" },
   { id: "backtesting", icon: "⌁", label: "Backtesting" },
   { id: "research", icon: "⌕", label: "AI Research" },
 ];

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export const SECTION_IDS = ["overview", "portfolio", "execution", "backtesting", "research"] as const;
+export const SECTION_IDS = ["overview", "portfolio", "execution", "automation", "backtesting", "research"] as const;
 
 /** The section scrolled past 30% of the viewport, for highlighting the sidebar link. */
 export function useActiveSection() {

@@ -242,3 +242,35 @@ export type StrategyInfo = {
   modes: StrategyMode[];
   parameters: StrategyParameter[];
 };
+
+export type StrategySchedule = {
+  id: string;
+  symbol: string;
+  strategy_id: string;
+  parameters: Record<string, unknown>;
+  stop_loss_fraction: number;
+  take_profit_fraction: number | null;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+  in_watchlist: boolean;
+  note: string | null;
+};
+
+export type SchedulesPayload = {
+  count: number;
+  schedules: StrategySchedule[];
+  trading_enabled: boolean;
+};
+
+export type AutomationRun = {
+  id: string;
+  kind: "schedules" | "fills";
+  trigger: "refresh" | "manual";
+  status: "ran" | "partial" | "skipped";
+  reason: string | null;
+  started_at: string;
+  finished_at: string;
+  symbols: string[];
+  summary: Record<string, number>;
+};

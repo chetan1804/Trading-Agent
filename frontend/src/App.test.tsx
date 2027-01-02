@@ -64,9 +64,9 @@ describe("App", () => {
     fakeApi({ "/api/": { status: 503 } });
     render(<App />);
 
-    const notice = await screen.findByRole("alert");
-    expect(notice).toHaveTextContent("Dashboard data unavailable");
+    const notice = (await screen.findByText("Dashboard data unavailable")).closest("[role=alert]");
     expect(notice).toHaveTextContent("API returned 503");
+    expect(await screen.findByText("Automation data unavailable: API returned 503")).toBeInTheDocument();
     expect(screen.getByText("Monitoring data unavailable: API returned 503")).toBeInTheDocument();
   });
 
@@ -102,7 +102,7 @@ describe("App", () => {
     render(<App />);
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     const targets = within(nav).getAllByRole("link").map((link) => link.getAttribute("href"));
-    expect(targets).toEqual(["#overview", "#portfolio", "#execution", "#backtesting", "#research"]);
+    expect(targets).toEqual(["#overview", "#portfolio", "#execution", "#automation", "#backtesting", "#research"]);
     for (const target of targets) expect(document.querySelector(target!)).not.toBeNull();
   });
 });

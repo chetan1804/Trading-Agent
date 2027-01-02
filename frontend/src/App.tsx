@@ -9,6 +9,7 @@ import { useDashboard } from "./hooks/useDashboard";
 import { DEFAULT_BACKTEST_FORM } from "./lib/backtest";
 import type { BacktestForm } from "./lib/backtest";
 import { AccountOverview } from "./sections/AccountOverview";
+import { AutomationSection } from "./sections/AutomationSection";
 import { BacktestingSection } from "./sections/BacktestingSection";
 import { MonitoringPanel } from "./sections/MonitoringPanel";
 import { ResearchSection } from "./sections/ResearchSection";
@@ -58,6 +59,7 @@ function App() {
         <AccountOverview data={data} />
         <RiskPanel risk={data?.risk} />
         <MonitoringPanel monitoring={monitoring} error={monitoringError} />
+        <AutomationSection />
         <BacktestingSection form={backtestForm} onChange={setBacktestForm} />
         <ResearchSection backtestForm={backtestForm} />
         <footer>Research and paper-trading workspace <span>•</span> No live orders are enabled</footer>
