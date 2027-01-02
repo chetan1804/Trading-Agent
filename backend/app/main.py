@@ -24,6 +24,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from app.api.routes.agents import router as agents_router
 from app.api.routes.ai import router as ai_router
 from app.api.routes.audit import router as audit_router
+from app.api.routes.automation_runs import router as automation_runs_router
 from app.api.routes.backtests import router as backtests_router
 from app.api.routes.broker import router as broker_router
 from app.api.routes.dashboard import router as dashboard_router
@@ -391,6 +392,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         features_router,
         strategies_router,
         schedules_router,
+        automation_runs_router,
         backtests_router,
         risk_router,
         paper_trading_router,

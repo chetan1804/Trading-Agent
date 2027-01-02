@@ -171,6 +171,29 @@ class StrategyScheduleRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class AutomationRunRecord(Base):
+    """One pass of scheduled strategy runs or automatic paper fills, and what it did."""
+
+    __tablename__ = "automation_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    # "schedules" or "fills"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    # "refresh" or "manual"
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "ran", "partial" or "skipped"
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(500))
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    symbols: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    summary: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    # The per-schedule or per-symbol results, as the run returned them.
+    details: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
+
+
 class AuditLogRecord(Base):
     __tablename__ = "audit_logs"
 

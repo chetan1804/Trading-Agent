@@ -23,6 +23,7 @@ from trading.broker.order import Execution, Order
 from trading.broker.paper_broker import PaperBroker
 
 from app.core.paper_broker_transaction import state_broker_transaction
+from app.services.automation_runs import record_run
 from app.services.paper_storage import save_market_update
 from app.services.strategy_runs import TRADING_DISABLED
 
@@ -143,11 +144,19 @@ async def _process_next_bar(state: State, symbol: str) -> dict[str, object] | No
 async def fill_from_stored_bars(
     state: State, *, symbols: Iterable[str] | None = None, trigger: str
 ) -> dict[str, object]:
-    """Send each symbol's unseen stored bars to the paper broker, oldest first.
+    """Send each symbol's unseen stored bars to the paper broker, oldest first, and record it.
 
     ``symbols`` defaults to every symbol with stored bars. One symbol failing
     does not stop the others; a failed bar is not saved and is retried later.
+    The result's ``id`` names its run history record (None if it could not be saved).
     """
+    result = await _fill_from_stored_bars(state, symbols=symbols, trigger=trigger)
+    return {"id": await record_run(state, "fills", result), **result}
+
+
+async def _fill_from_stored_bars(
+    state: State, *, symbols: Iterable[str] | None, trigger: str
+) -> dict[str, object]:
     started_at = datetime.now(UTC).isoformat()
     if not state.settings.enable_trading:
         return {

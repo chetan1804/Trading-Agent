@@ -31,6 +31,7 @@ from app.core.cpu_work import run_cpu_bound
 from app.core.paper_broker_transaction import PaperBrokerTransaction, state_broker_transaction
 from app.repositories.paper_orders import PaperOrderRepository
 from app.repositories.strategy_decisions import StrategyDecisionRepository
+from app.services.automation_runs import record_run
 from app.services.market_bars import stored_bars
 from app.services.strategy_schedules import list_schedules
 
@@ -238,10 +239,18 @@ async def _stage_decision(
 async def run_schedules(
     state: State, *, symbols: Iterable[str] | None = None, trigger: str
 ) -> dict[str, object]:
-    """Run every enabled schedule (only those for ``symbols`` when given).
+    """Run every enabled schedule (only those for ``symbols`` when given), and record it.
 
     One schedule failing does not stop the others; each result says what happened.
+    The result's ``id`` names its run history record (None if it could not be saved).
     """
+    result = await _run_schedules(state, symbols=symbols, trigger=trigger)
+    return {"id": await record_run(state, "schedules", result), **result}
+
+
+async def _run_schedules(
+    state: State, *, symbols: Iterable[str] | None, trigger: str
+) -> dict[str, object]:
     started_at = datetime.now(UTC).isoformat()
     wanted = None if symbols is None else set(symbols)
     if not state.settings.enable_trading:
